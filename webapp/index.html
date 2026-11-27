@@ -188,7 +188,7 @@ const T = {
       action:"动作",streak:"倒挂天数",session:"美股时段",updated:"更新",noai:"未配置 AI。点 ⚙ 设置，填入 Claude / OpenAI / Gemini 的 API Key，或本地 Ollama。",noev:"暂无新事件（没有新信号时系统保持安静）。",
       stale:"⚠ 价格区间可能已过时：SPX 已连续 {n} 个收盘低于失效线，或远离所有区间。请在设置里按最新结构更新。",cur:"当前",inval:"失效线",
       th:["指标","代码","报价时间 (ET)","最后 K 线","状态"],intraday:"盘中未确认",official:"收盘确认",lastres:"最近一次正式解除",ago:"个交易日前",days:"日",prov:"盘中已回落到 R ≤ 1（未经收盘确认）",
-      lastscan:"上次扫描",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
+      lastscan:"上次扫描",aiready:"已配置 AI，点「生成 AI 分析」开始。",upstream:"这是 AI 服务商（或中转站）自己返回的错误，不是本程序或 Key 格式的问题。请稍后重试、换个模型，或联系服务商。",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
   en:{refresh:"Refresh",scan:"Scan now",settings:"Settings",market:"Market data",zones:"SPX observation zones (conditional, not guaranteed support)",pos:"Bottom-supporting signals",neg:"Risk signals",closes60:"(last 60 closes)",ai:"AI analysis",runai:"Run AI analysis",events:"Event log (deduplicated)",verify:"Data verification",
       disclaimer:"Rule-engine output is conditional evidence, not investment advice. Nothing trades automatically; every decision is yours. Yahoo Finance data may be delayed.",
       keynote:"Your API key is stored only in the data/ folder of the server you deployed, and is sent only to the AI provider you pick.",provider:"AI provider",model:"Model",lang:"AI output language",aionalert:"Run AI automatically on new alerts",webhook:"Alert webhook (Discord / Slack / Telegram bot URL, optional)",test:"Test",
@@ -196,7 +196,7 @@ const T = {
       action:"Action",streak:"Inversion days",session:"US session",updated:"Updated",noai:"No AI configured. Open ⚙ Settings and add a Claude / OpenAI / Gemini key, or a local Ollama endpoint.",noev:"No new events yet (the monitor stays silent without a new signal).",
       stale:"⚠ Zones may be outdated: SPX has closed below the invalidation line for {n} sessions, or is far from every zone. Update them in Settings.",cur:"Now",inval:"Invalidation",
       th:["Indicator","Symbol","Quote time (ET)","Last bar","Status"],intraday:"Intraday unconfirmed",official:"Official close",lastres:"Last official resolution",ago:"sessions ago",days:"d",prov:"Intraday back to R ≤ 1 (not confirmed by a close)",
-      lastscan:"Last scan",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
+      lastscan:"Last scan",aiready:"AI is configured. Click “Run AI analysis” to start.",upstream:"This error came from the AI provider (or relay) itself, not from this app or your key format. Retry later, try another model, or contact the provider.",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
 };
 const t = k => (T[LANG] && T[LANG][k]) || T.zh[k] || k;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -320,9 +320,9 @@ function md(src){
 
 function renderAI(entry){
   const o = $("#aiOut");
-  if (!entry){ o.innerHTML = `<div class="hint">${t("noai")}</div>`; return; }
+  if (!entry){ o.innerHTML = `<div class="hint">${t(SETTINGS && SETTINGS.provider ? "aiready" : "noai")}</div>`; return; }
   const head = `<div class="hint">${fmtT(entry.at)} · ${esc(entry.provider)} ${esc(entry.model||"")} · engine Level ${esc(entry.level)}</div>`;
-  o.innerHTML = head + (entry.error ? `<div class="err">${esc(entry.error)}</div>` : md(entry.text || ""));
+  o.innerHTML = head + (entry.error ? `<div class="err">${esc(entry.error)}</div>` + (/^HTTP 5\d\d/.test(entry.error) ? `<div class="hint">${t("upstream")}</div>` : "") : md(entry.text || ""));
 }
 
 async function loadStatus(){
@@ -348,6 +348,7 @@ async function loadAI(){
 async function loadSettings(){
   const j = await api("settings"); SETTINGS = j.settings; DEFAULTS = j.default_models || {};
   const p = SETTINGS.provider; $("#aiProv").textContent = p ? `${p} · ${SETTINGS.model || DEFAULTS[p] || ""}` : "";
+  loadAI();
 }
 
 function fillForm(){
@@ -391,7 +392,7 @@ $("#bTheme").onclick = () => { const r = document.documentElement, cur = r.datas
   r.dataset.theme = cur === "dark" ? "light" : "dark"; store.set("theme", r.dataset.theme); };
 if (store.get("theme")) document.documentElement.dataset.theme = store.get("theme");
 
-applyI18n(); loadStatus(); loadEvents(); loadAI(); loadSettings().catch(()=>{});
+applyI18n(); loadStatus(); loadEvents(); loadSettings().catch(()=>loadAI());
 setInterval(() => { if (!document.hidden){ loadStatus(); loadEvents(); } }, 60000);
 </script>
 </body>

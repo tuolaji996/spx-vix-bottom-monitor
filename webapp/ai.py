@@ -34,8 +34,19 @@ def system_prompt() -> str:
             "You may disagree with the engine's Level if the evidence warrants, but explain why.")
 
 
+def _tidy(v):
+    """Round floats so the model quotes 7182.78 / -13.36%, not 7182.7798 / -13.3616146808%."""
+    if isinstance(v, float):
+        return round(v, 2 if abs(v) >= 10 else 4)
+    if isinstance(v, dict):
+        return {k: _tidy(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_tidy(x) for x in v]
+    return v
+
+
 def user_prompt(snapshot: dict, events: list, language: str) -> str:
-    slim = {k: v for k, v in snapshot.items() if k not in ("sources",)}
+    slim = _tidy({k: v for k, v in snapshot.items() if k not in ("sources",)})
     for k in ("term_structure", "spx"):
         if isinstance(slim.get(k), dict):
             slim[k] = {kk: vv for kk, vv in slim[k].items() if kk != "history"}

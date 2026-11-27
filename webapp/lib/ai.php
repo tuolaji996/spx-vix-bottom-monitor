@@ -15,8 +15,15 @@ function spx_system_prompt(): string {
         . "You may disagree with the engine's Level if the evidence warrants, but explain why.";
 }
 
+function spx_tidy($v) {  // round floats so the model quotes 7182.78, not 7182.7798
+    if (is_float($v)) return round($v, abs($v) >= 10 ? 2 : 4);
+    if (is_array($v)) return array_map('spx_tidy', $v);
+    return $v;
+}
+
 function spx_user_prompt(array $snap, array $events, string $lang): string {
     unset($snap['sources'], $snap['term_structure']['history'], $snap['spx']['history']);
+    $snap = spx_tidy($snap);
     $l = $lang === 'zh' ? 'Simplified Chinese (简体中文)' : 'English';
     $flags = JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT;
     return "Rule-engine snapshot (JSON):\n```json\n" . json_encode($snap, $flags) . "\n```\n\n"
