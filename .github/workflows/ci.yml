@@ -11,7 +11,7 @@ jobs:
     name: Engine tests + Python/PHP parity
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: php -v && python3 -V
       - run: python3 tests/test_engine.py
 
@@ -24,7 +24,7 @@ jobs:
         # default: runner's Homebrew Python · stock: only /usr/bin (Apple's Python 3.9, no uv) like a fresh Mac
         mode: [default, stock]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Run install.sh and wait for the dashboard
         env:
           MODE: ${{ matrix.mode }}
@@ -55,7 +55,7 @@ jobs:
     name: Docker image
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker build -t spx-monitor .
       - name: Run container and check the dashboard
         run: |

@@ -1,3 +1,5 @@
+[![CI](https://github.com/tuolaji996/spx-vix-bottom-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/tuolaji996/spx-vix-bottom-monitor/actions/workflows/ci.yml)
+
 # SPX / VIX Bottom Monitor
 
 English and Chinese documentation for the **SPX Bottom Detection & Risk Monitoring System** prompt (SPX + VIX + VIX3M + VVIX + DXY).
