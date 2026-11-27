@@ -110,7 +110,7 @@ function spx_scan(string $reason = 'manual'): array {
     });
     [$new, $state, $toSend] = [$new[0] ?? [], $new[1] ?? [], $new[2] ?? []];
     $result = ['snapshot' => $snap, 'new_events' => $new];
-    if ($toSend) {
+    if ($toSend && !empty($snap['ok'])) {   // on a data outage keep alerts queued
         $cfg = spx_settings();
         $text = spx_alert_text($snap, $toSend, $cfg['language'] ?? 'zh');
         if ($new && !empty($cfg['ai_on_alert']) && $cfg['provider']) {

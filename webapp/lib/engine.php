@@ -274,7 +274,7 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
 
     return $snap + [
         'ok' => true, 'level' => $level, 'level_text' => SPX_LEVEL_TEXT[$level], 'action' => $action, 'action_text' => SPX_ACTION_TEXT[$action],
-        'confirmation' => $rFinal ? 'Official Closing Confirmation' : 'Intraday Unconfirmed',
+        'confirmation' => ($rFinal && $spx['final']) ? 'Official Closing Confirmation' : 'Intraday Unconfirmed',
         'term_structure' => ['r' => spx_r($rNow), 'r_date' => $rDate, 'synced' => $synced, 'spread' => spx_r($spreadNow, 2), 'state' => $state,
             'r_prev_close' => spx_r($rPrev), 'inversion_streak' => $streak, 'duration_note' => $durNote,
             'last_resolution' => $lastRes, 'provisional_resolution' => $prov,

@@ -146,6 +146,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
       <option value="compatible">OpenAI-compatible（Ollama / DeepSeek / OpenRouter …）</option>
     </select>
     <label>API Key</label><input name="api_key" type="password" autocomplete="off" placeholder="sk-…">
+    <div class="hint">换 AI 提供商或 Base URL 时，旧 Key 会被清除，需要重新填写。 / Changing provider or Base URL clears the saved key; enter it again.</div>
     <div class="row">
       <div><label data-i="model">模型</label><input name="model" placeholder=""></div>
       <div><label>Base URL <span class="hint">(compatible)</span></label><input name="base_url" placeholder="http://localhost:11434/v1"></div>

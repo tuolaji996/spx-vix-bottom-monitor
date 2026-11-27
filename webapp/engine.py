@@ -361,7 +361,7 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
     snap.update(
         ok=True,
         level=level, level_text=LEVEL_TEXT[level], action=action, action_text=ACTION_TEXT[action],
-        confirmation="Official Closing Confirmation" if r_final else "Intraday Unconfirmed",
+        confirmation="Official Closing Confirmation" if (r_final and spx["final"]) else "Intraday Unconfirmed",
         term_structure={
             "r": r4(r_now), "r_date": r_date, "synced": synced, "spread": r4(spread_now, 2), "state": ts_state,
             "r_prev_close": r4(r_prev_close), "inversion_streak": streak, "duration_note": duration_note,

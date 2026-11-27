@@ -184,7 +184,7 @@ def scan(reason="manual"):
         to_send = (state["pending"] + new)[-50:]   # undelivered alerts are retried on the next scan
         save("state.json", state)
     result = {"snapshot": snap, "new_events": new}
-    if to_send:
+    if to_send and snap.get("ok"):   # on a data outage keep alerts queued instead of sending "unavailable"
         cfg = settings()
         text = alert_text(snap, to_send, cfg.get("language", "zh"))
         if new and cfg.get("ai_on_alert") and cfg.get("provider"):
@@ -253,7 +253,10 @@ class Handler(BaseHTTPRequestHandler):
         if any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "X-Real-IP")):
             return False, "request came through a proxy/tunnel: set SPX_ADMIN_TOKEN to enable changes"
         host = (self.headers.get("Host") or "").lower()
-        if host not in {f"127.0.0.1:{PORT}", f"localhost:{PORT}", f"[::1]:{PORT}"}:
+        allowed = {f"127.0.0.1:{PORT}", f"localhost:{PORT}", f"[::1]:{PORT}"}
+        if PORT == 80:
+            allowed |= {"127.0.0.1", "localhost", "[::1]"}
+        if host not in allowed:
             return False, "unexpected Host header: open the dashboard via http://127.0.0.1 or set SPX_ADMIN_TOKEN"
         return True, ""
 
