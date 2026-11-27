@@ -36,6 +36,7 @@ What you get:
 - **Scheduled scans** at 10:00–16:00 ET hourly plus 17:00 ET on US trading days, holidays and early closes included. Events are deduplicated, and the dashboard stays quiet when nothing new happens.
 - **AI analysis, bring your own key**: Claude, OpenAI, Gemini, or any OpenAI-compatible endpoint (Ollama, DeepSeek, OpenRouter…). The AI receives the prompt and the engine's snapshot and writes the alert in the mandatory format. It can run automatically on new alerts.
 - **Push alerts** to a Discord, Slack or Telegram webhook.
+- **Updates from GitHub**: the dashboard checks this repository's latest release (every 6 hours, or via **Check for updates** in the footer) and shows a banner when a new version exists. One-command installs update with one click, and can install new versions automatically (Settings → *Install new versions automatically*, on by default). The app then restarts itself; your data, keys and settings are kept. Docker: rebuild the image. PHP: re-upload `webapp/` (keep `data/` and `config.php`).
 - **Your data stays local**: API keys are stored only on the server you run, masked in the UI, and sent only to the provider you choose. Without an admin token, settings can only be changed from a browser on the same machine. If you expose the dashboard (LAN, reverse proxy, tunnel such as ngrok or Cloudflare), set `SPX_ADMIN_TOKEN` (Python/Docker) or `ADMIN_TOKEN` (PHP). Read-only pages such as the Level, events and AI log stay public.
 
 > The rule engine is an approximation of the prompt's rules (the exact thresholds are in `webapp/engine.py`). It is conditional evidence, not investment advice, and it never trades.
@@ -175,6 +176,7 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=<你的长口
 - **定时扫描**：美股交易日 10:00–16:00（ET）每小时一次，17:00 收盘复核，自动跳过假日、处理提前收盘。事件会去重，没有新信号就保持安静。
 - **AI 分析（自带 Key）**：支持 Claude、OpenAI、Gemini，以及任何 OpenAI 兼容接口（Ollama 本地模型、DeepSeek、OpenRouter 等）。AI 读取 Prompt 和规则引擎的快照，按强制格式写告警；也可以设置成新告警时自动生成。
 - **推送告警**到 Discord、Slack 或 Telegram webhook。
+- **从 GitHub 自动更新**：每 6 小时检查一次本仓库的最新 Release，也可以点页面底部的「检查更新」。有新版本时页面顶部会提示。用一行命令安装的版本可以一键更新，也可以自动安装（设置 →「自动安装新版本」，默认开启）。更新后程序自动重启，数据、Key 和设置都会保留。Docker 部署请重新 build 镜像；PHP 部署请重新上传 `webapp/` 目录（保留 `data/` 和 `config.php`）。
 - **数据留在本地**：API Key 只存在你自己运行的服务器上，界面里会打码，只发给你选的 AI 提供商。
 - **管理员口令**：没设口令时，只有本机浏览器能改设置。只要对外开放（局域网、反向代理、ngrok / Cloudflare 隧道），就必须设置 `SPX_ADMIN_TOKEN`（Python / Docker）或 `ADMIN_TOKEN`（PHP）。Level、事件和 AI 记录这些只读页面仍然公开可看。
 
@@ -285,3 +287,8 @@ Prompt 本身只定义监控逻辑；上面的网页版负责抓取行情、定�
 - 是否交易由用户自行决定。
 
 Prompt 中的 SPX 价格区间来自 **2026 年 11 月 9 日**的历史参考，只能作为初始观察区间。市场结构明显变化后，必须更新或废弃这些水平，不能机械沿用。
+
+---
+
+© 2026 TuoLaji ([@tuolaji996](https://github.com/tuolaji996)). All rights reserved. SPX Bottom Detection & Risk Monitoring System is an original design and work by TuoLaji.
+© 2026 TuoLaji（[@tuolaji996](https://github.com/tuolaji996)）版权所有。SPX 底部检测与风险监控系统由 TuoLaji 原创设计与开发。
