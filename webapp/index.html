@@ -57,6 +57,7 @@ button:disabled{opacity:.55;cursor:wait}
 .mark:after{content:"";display:block;width:2px;height:58px;background:var(--ink);margin:2px auto 0}
 svg.spark{width:100%;height:120px;display:block}
 .ai-out{font-size:14px;line-height:1.6;overflow-x:auto}
+.ai-out blockquote{margin:8px 0;padding:6px 12px;border-left:3px solid var(--l2);background:var(--soft);border-radius:0 6px 6px 0}
 .ai-out table{border-collapse:collapse;margin:8px 0;font-size:13px}.ai-out td,.ai-out th{border:1px solid var(--line);padding:4px 8px}
 .ai-out h1,.ai-out h2,.ai-out h3{font-size:15px;margin:12px 0 6px}
 .err{color:var(--neg);font-size:14px;white-space:pre-wrap}
@@ -222,6 +223,7 @@ const t = k => (T[LANG] && T[LANG][k]) || T.zh[k] || k;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num = (x, d=2) => x == null ? "—" : Number(x).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
 const chg = x => x == null ? "" : `<span class="${x>=0?"up":"down"}">${x>=0?"+":""}${num(x)}%</span>`;
+const bi = s => { const p = String(s ?? "").split(" / "); return p.length === 2 ? p[LANG === "zh" ? 0 : 1] : s; };  // "中文 / English" → current language
 const fmtT = s => s ? s.replace("T"," ").slice(0,16) : "—";
 
 async function api(action, body){
@@ -270,7 +272,7 @@ function renderCards(s){
     ["Spread", num(ts.spread), ts.state],
     ["VVIX", num(vv.latest), `${chg(vv.chg_pct)} · 3d ${chg(vv.trend3_pct)}`],
     ["DXY", num(dx.latest,3), `${chg(dx.chg_pct)} · 3d ${chg(dx.trend3_pct)} · 5d ${chg(dx.trend5_pct)}`],
-    [t("streak"), ts.inversion_streak, esc(ts.duration_note)],
+    [t("streak"), ts.inversion_streak, esc(bi(ts.duration_note))],
     [t("lastres"), lr ? esc(lr.date) : "—", lr ? `${lr.inversion_days}${t("days")} · ${lr.sessions_ago} ${t("ago")}` : ""],
   ];
   $("#cards").innerHTML = c.map(([k,v,d]) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("");
@@ -332,7 +334,8 @@ function md(src){
     const li = l.match(/^\s*[-*]\s+(.*)/);
     if (li){ if(!inList){out.push("<ul>");inList=true;} out.push(`<li>${inline(li[1])}</li>`); continue; }
     if (inList){ out.push("</ul>"); inList = false; }
-    if (h) out.push(`<h3>${inline(h[2])}</h3>`); else if (l.trim()) out.push(`<p>${inline(l)}</p>`);
+    const q = l.match(/^\s*&gt;\s?(.*)/);
+    if (h) out.push(`<h3>${inline(h[2])}</h3>`); else if (q) out.push(`<blockquote>${inline(q[1])}</blockquote>`); else if (l.trim()) out.push(`<p>${inline(l)}</p>`);
   }
   flushT(); if (inList) out.push("</ul>");
   return out.join("");

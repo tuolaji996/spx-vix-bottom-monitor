@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "ci/**", "fix/**", "feature/**"]
+    branches: [main, "ci/**", "fix/**", "feature/**", "docs/**"]
   pull_request:
   workflow_dispatch:
 
@@ -70,3 +70,38 @@ jobs:
           code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H 'X-Requested-With: spx-monitor' -H 'X-Admin-Token: ci-token-0123456789abcdef' -H 'Content-Type: application/json' -d '{"language":"en"}' "http://127.0.0.1:8787/api.php?action=settings")
           echo "settings with token: $code"; [ "$code" = 200 ]
           docker logs spx | tail -20
+
+  install-windows:
+    name: One-line install on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run install.ps1, check the dashboard and a self-update restart
+        shell: pwsh
+        env:
+          SPX_REF: ${{ github.head_ref || github.ref_name }}
+          SPX_DIR: ${{ runner.temp }}\spx
+          SPX_PORT: "8787"
+        run: |
+          $base = "http://127.0.0.1:8787/api.php?action="
+          function Wait-Up { for ($i = 0; $i -lt 120; $i++) { try { return Invoke-RestMethod "${base}health" } catch { Start-Sleep 2 } }; return $null }
+          $p = Start-Process pwsh -ArgumentList '-NoProfile', '-File', 'install.ps1' -RedirectStandardOutput install.log -RedirectStandardError install.err -PassThru
+          $h = Wait-Up
+          Get-Content install.log, install.err
+          if (-not $h) { throw 'dashboard did not come up' }
+          "health: $($h | ConvertTo-Json -Compress)"
+          & "$env:SPX_DIR\.venv\Scripts\python.exe" -c "import sys, anthropic, zoneinfo; zoneinfo.ZoneInfo('America/New_York'); print('venv python', sys.version.split()[0], '- anthropic', anthropic.__version__)"
+          if ($LASTEXITCODE -ne 0) { throw 'venv check failed' }
+          "index.html: $((Invoke-WebRequest http://127.0.0.1:8787/ -UseBasicParsing).StatusCode)"
+          $s = Invoke-RestMethod "${base}status"
+          "snapshot ok=$($s.snapshot.ok) level=$($s.snapshot.level) version=$($s.version)"
+          # self-update restart path (os.execv on Windows): pretend to be old, ask for an update
+          Set-Content "$env:SPX_DIR\webapp\VERSION" '0.0.1'
+          $r = Invoke-RestMethod -Method Post -Uri "${base}update" -Headers @{ 'X-Requested-With' = 'spx-monitor' } -ContentType 'application/json' -Body '{}'
+          "update: $($r | ConvertTo-Json -Compress)"
+          if (-not $r.updated) { throw 'update did not run' }
+          Start-Sleep 4
+          $h2 = Wait-Up
+          if (-not $h2) { Get-Content install.log, install.err; throw 'server did not come back after the update restart' }
+          "after restart: $($h2 | ConvertTo-Json -Compress)"
+          Get-Content install.log | Select-String 'running'

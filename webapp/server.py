@@ -388,6 +388,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     global LOCAL_ONLY, PORT
+    for stream in (sys.stdout, sys.stderr):   # Windows consoles/logs may not be UTF-8
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description="SPX bottom monitor dashboard")
     ap.add_argument("--host", default=os.environ.get("SPX_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("SPX_PORT", "8787")))

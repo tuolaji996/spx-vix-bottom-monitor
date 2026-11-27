@@ -14,7 +14,10 @@ import urllib.request
 from datetime import datetime, date, time, timedelta
 from zoneinfo import ZoneInfo
 
-ET = ZoneInfo("America/New_York")
+try:
+    ET = ZoneInfo("America/New_York")
+except Exception as _e:  # Windows without the tzdata package
+    raise SystemExit("Time-zone data missing: run  pip install tzdata  (the installer does this for you)") from _e
 
 SYMBOLS = {
     "spx": "^GSPC",

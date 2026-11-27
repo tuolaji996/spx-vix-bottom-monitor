@@ -10,13 +10,34 @@ Current prompt version: **November 27, 2026**
 
 A small web app that shows the **current Level (1/2/3) and action** live, computed by a deterministic rule engine that follows the prompt. You can add AI analysis with your own API key.
 
-**macOS / Linux — one command:**
+![SPX Bottom Monitor dashboard: live Level, action, market data, observation zones and signal checklist](docs/screenshots/dashboard-en.png)
+
+<details>
+<summary><b>More screenshots</b>: AI analysis (bring your own key) and footer</summary>
+
+![AI analysis written in the mandatory alert format from the rule-engine snapshot](docs/screenshots/ai-analysis-en.png)
+
+![Footer with disclaimer, copyright, version and update check](docs/screenshots/footer-en.png)
+
+</details>
+
+*Live example from 2026-11-27 (intraday). The AI panel uses an OpenAI-compatible endpoint with qwen3.8-flash.*
+
+**macOS / Linux: one command:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
 ```
 
 Then open <http://127.0.0.1:8787>. Run the same command again to update. Works on stock macOS too: if Python 3.10+ is missing, the installer uses [uv](https://docs.astral.sh/uv/) to set up a private Python 3.12.
+
+**Windows: one command in PowerShell:**
+
+```powershell
+irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.ps1 | iex
+```
+
+No Python needed beforehand: the installer uses uv to set up a private Python 3.12, then opens on <http://127.0.0.1:8787>.
 
 Run the engine tests with `python3 tests/test_engine.py`, which also checks Python/PHP parity when `php` is installed.
 
@@ -147,6 +168,19 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 
 打开网页就能实时看到**当前处于哪个 Level、该做什么动作**。评级由规则引擎按 Prompt 的规则计算，不需要 AI 也能用；想要 AI 解读，可以填入你自己的 API Key。
 
+![SPX 底部监控网页：实时 Level、动作建议、市场数据、观察区间和信号清单](docs/screenshots/dashboard-zh.png)
+
+<details>
+<summary><b>更多截图</b>：AI 分析（自带 Key）和页面底部</summary>
+
+![AI 根据规则引擎快照，按强制告警格式写出的分析](docs/screenshots/ai-analysis-zh.png)
+
+![页面底部：免责声明、版权信息、版本号和检查更新](docs/screenshots/footer-zh.png)
+
+</details>
+
+*2026-11-27 盘中实时截图。AI 面板使用 OpenAI 兼容接口，模型为 qwen3.8-flash。*
+
 **macOS / Linux 一行命令：**
 
 ```bash
@@ -154,6 +188,14 @@ curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/m
 ```
 
 然后打开 <http://127.0.0.1:8787>。再运行一次同一条命令就是更新。macOS 自带环境也能用：没有 Python 3.10+ 时，安装脚本会用 [uv](https://docs.astral.sh/uv/) 自动装一个独立的 Python 3.12。
+
+**Windows：在 PowerShell 里运行一行命令：**
+
+```powershell
+irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.ps1 | iex
+```
+
+不需要事先装 Python：安装脚本会用 uv 自动装一个独立的 Python 3.12，然后打开 <http://127.0.0.1:8787>。
 
 **Docker：**
 

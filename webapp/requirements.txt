@@ -1,2 +1,4 @@
 # Only needed for the Claude provider. Everything else uses the Python standard library.
 anthropic>=2.14,<3
+# Windows has no system time-zone database; zoneinfo needs this for America/New_York.
+tzdata; sys_platform == "win32"
