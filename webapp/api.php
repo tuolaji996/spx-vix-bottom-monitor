@@ -1,0 +1,187 @@
+<?php
+// JSON API for the PHP deployment (same actions as webapp/server.py).
+//   GET  api.php?action=status|events|settings|ai_log|health
+//   POST api.php?action=settings|scan|ai|test_webhook   (needs X-Requested-With + admin token)
+// Scheduled scans: add cron.php to crontab (see README).
+declare(strict_types=1);
+require __DIR__ . '/lib/engine.php';
+require __DIR__ . '/lib/ai.php';
+@include __DIR__ . '/config.php';   // optional: define('ADMIN_TOKEN', '...'); define('DATA_DIR', '...');
+
+const SPX_CACHE_SECONDS = 60;
+function spx_data_dir(): string {
+    $d = defined('DATA_DIR') ? DATA_DIR : __DIR__ . '/data';
+    if (!is_dir($d)) {
+        @mkdir($d, 0700, true);
+        @file_put_contents("$d/.htaccess", "Require all denied\nDeny from all\n");
+        @file_put_contents("$d/index.html", '');
+    }
+    return $d;
+}
+// Data files are stored as <name>.php starting with an exit guard, so even a web server
+// that ignores .htaccess (nginx, php -S) never serves API keys or alert history.
+const SPX_GUARD = "<?php exit; ?>\n";
+function spx_load(string $name, $default) {
+    $f = spx_data_dir() . "/$name.php";
+    if (!is_file($f)) return $default;
+    $raw = (string)file_get_contents($f);
+    if (str_starts_with($raw, SPX_GUARD)) $raw = substr($raw, strlen(SPX_GUARD));
+    $j = json_decode($raw, true);
+    return $j ?? $default;
+}
+function spx_save(string $name, $obj): void {
+    $f = spx_data_dir() . "/$name.php";
+    $tmp = "$f.tmp";
+    file_put_contents($tmp, SPX_GUARD . json_encode($obj, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
+    @chmod($tmp, 0600);
+    rename($tmp, $f);
+}
+function spx_with_lock(callable $fn) {
+    $fp = fopen(spx_data_dir() . '/lock.php', 'c');
+    flock($fp, LOCK_EX);
+    try { return $fn(); } finally { flock($fp, LOCK_UN); fclose($fp); }
+}
+function spx_settings(): array {
+    $s = array_merge(['provider' => '', 'api_key' => '', 'model' => '', 'base_url' => '', 'language' => 'zh',
+        'ai_on_alert' => false, 'webhook_url' => '', 'zones' => SPX_DEFAULT_ZONES], spx_load('settings.json', []));
+    $s['zones'] = array_merge(SPX_DEFAULT_ZONES, $s['zones'] ?? []);
+    return $s;
+}
+function spx_public_settings(): array {
+    $s = spx_settings();
+    $s['api_key'] = $s['api_key'] ? str_repeat('•', 8) . substr($s['api_key'], -4) : '';
+    $s['webhook_url'] = $s['webhook_url'] ? '(set)' : '';
+    return $s;
+}
+function spx_snapshot(bool $force = false): array {
+    $c = spx_load('cache.json', null);
+    if (!$force && $c && time() - ($c['at'] ?? 0) < SPX_CACHE_SECONDS) return $c['snap'];
+    $snap = spx_run(spx_settings()['zones']);
+    spx_save('cache.json', ['at' => time(), 'snap' => $snap]);
+    return $snap;
+}
+function spx_fmt($x, int $n = 2): string { return $x === null ? '—' : number_format((float)$x, $n); }
+function spx_alert_text(array $s, array $events, string $lang): string {
+    if (empty($s['ok'])) return 'SPX monitor: data unavailable — ' . implode('; ', $s['errors'] ?? []);
+    $ts = $s['term_structure']; $spx = $s['spx'];
+    $lines = ["【{$s['level_text'][$lang]}】", "Action: {$s['action_text'][$lang]}",
+        'Trigger: ' . implode(' | ', array_map(fn($e) => $e[$lang], $events)),
+        'SPX ' . spx_fmt($spx['latest']) . ' (' . spx_fmt($spx['chg_pct']) . '%) · R ' . spx_fmt($ts['r'], 3) . ' · Spread ' . spx_fmt($ts['spread']) . " · 倒挂 {$ts['inversion_streak']} 日"];
+    if ($s['vvix']) $lines[] = 'VVIX ' . spx_fmt($s['vvix']['latest']) . ' (' . spx_fmt($s['vvix']['chg_pct']) . '%, 3d ' . spx_fmt($s['vvix']['trend3_pct']) . '%)';
+    if ($s['dxy']) $lines[] = 'DXY ' . spx_fmt($s['dxy']['latest'], 3) . ' (' . spx_fmt($s['dxy']['chg_pct']) . '%, 3d ' . spx_fmt($s['dxy']['trend3_pct']) . '%, 5d ' . spx_fmt($s['dxy']['trend5_pct']) . '%)';
+    $lines[] = "{$s['confirmation']} · {$s['generated_at']} ET · Yahoo Finance";
+    return implode("\n", $lines);
+}
+function spx_notify(string $text): void {
+    $url = spx_settings()['webhook_url'];
+    if (!$url) return;
+    try { spx_post_json($url, ['text' => $text, 'content' => mb_substr($text, 0, 1900)], [], 15); }
+    catch (Throwable $e) { error_log('webhook failed: ' . $e->getMessage()); }
+}
+function spx_run_ai(array $snap, array $events): array {
+    $cfg = spx_settings();
+    $entry = ['at' => spx_now()->format('Y-m-d\TH:i:sP'), 'provider' => $cfg['provider'],
+        'model' => $cfg['model'] ?: (SPX_DEFAULT_MODELS[$cfg['provider']] ?? ''), 'level' => $snap['level'] ?? null];
+    try { $entry['text'] = spx_ai_analyze($cfg, $snap, $events); }
+    catch (Throwable $e) { $entry['error'] = $e->getMessage(); }
+    spx_with_lock(function () use ($entry) {
+        $log = spx_load('ai_log.json', []); $log[] = $entry; spx_save('ai_log.json', array_slice($log, -30));
+    });
+    return $entry;
+}
+function spx_scan(string $reason = 'manual'): array {
+    $snap = spx_snapshot(true);
+    [$new, $state] = spx_with_lock(function () use ($snap, $reason) {
+        $state = spx_load('state.json', ['last' => null, 'sent' => [], 'events' => []]);
+        $new = array_values(array_filter(spx_detect_events($state['last'], $snap), fn($e) => !in_array($e['key'], $state['sent'], true)));
+        if (!empty($snap['ok'])) $state['last'] = array_intersect_key($snap, array_flip(['ok', 'level', 'term_structure', 'generated_at', 'confirmation']));
+        foreach ($new as &$e) { $e['level'] = $snap['level'] ?? null; $e['reason'] = $reason; } unset($e);
+        $state['sent'] = array_slice(array_merge($state['sent'], array_column($new, 'key')), -500);
+        $state['events'] = array_slice(array_merge($state['events'], $new), -200);
+        $state['last_scan'] = ['at' => $snap['generated_at'], 'reason' => $reason, 'new_events' => count($new)];
+        spx_save('state.json', $state);
+        return [$new, $state];
+    });
+    $result = ['snapshot' => $snap, 'new_events' => $new];
+    if ($new) {
+        $cfg = spx_settings();
+        $text = spx_alert_text($snap, $new, $cfg['language'] ?? 'zh');
+        if (!empty($cfg['ai_on_alert']) && $cfg['provider']) {
+            $entry = spx_run_ai($snap, $state['events']);
+            $result['ai'] = $entry;
+            if (!empty($entry['text'])) $text .= "\n\n" . $entry['text'];
+        }
+        spx_notify($text);
+    }
+    return $result;
+}
+
+// ------------------------------------------------------------------ HTTP
+if (PHP_SAPI === 'cli') return;   // included by cron.php
+
+function spx_out(int $code, array $body): void {
+    http_response_code($code);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    echo json_encode($body, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+$action = $_GET['action'] ?? 'status';
+$adminToken = defined('ADMIN_TOKEN') ? (string)ADMIN_TOKEN : '';
+$local = in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true);
+
+try {
+    if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        switch ($action) {
+            case 'status':
+                $st = spx_load('state.json', []);
+                spx_out(200, ['snapshot' => spx_snapshot(), 'last_scan' => $st['last_scan'] ?? null, 'backend' => 'php',
+                    'admin_required' => $adminToken !== '' || !$local]);
+            case 'events': spx_out(200, ['events' => array_reverse(spx_load('state.json', [])['events'] ?? [])]);
+            case 'settings': spx_out(200, ['settings' => spx_public_settings(), 'default_models' => SPX_DEFAULT_MODELS]);
+            case 'ai_log': spx_out(200, ['log' => array_reverse(spx_load('ai_log.json', []))]);
+            case 'health': spx_out(200, ['ok' => true]);
+        }
+        spx_out(404, ['error' => 'unknown action']);
+    }
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') spx_out(405, ['error' => 'method not allowed']);
+    if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'spx-monitor') spx_out(401, ['error' => 'missing X-Requested-With header']);
+    if ($adminToken !== '') {
+        if (!hash_equals($adminToken, (string)($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? ''))) spx_out(401, ['error' => 'admin token required']);
+    } elseif (!$local) {
+        spx_out(401, ['error' => 'set ADMIN_TOKEN in webapp/config.php to enable changes on a public server']);
+    }
+    $raw = file_get_contents('php://input');
+    if (strlen((string)$raw) > 1000000) spx_out(413, ['error' => 'too large']);
+    $body = json_decode($raw ?: '{}', true);
+    if (!is_array($body)) spx_out(400, ['error' => 'bad json']);
+
+    switch ($action) {
+        case 'settings':
+            spx_with_lock(function () use ($body) {
+                $cur = spx_settings();
+                foreach (['provider', 'model', 'base_url', 'language', 'webhook_url'] as $k)
+                    if (isset($body[$k]) && is_string($body[$k]) && $body[$k] !== '(set)') $cur[$k] = trim($body[$k]);
+                if (isset($body['api_key']) && is_string($body['api_key']) && !str_starts_with($body['api_key'], '•')) $cur['api_key'] = trim($body['api_key']);
+                if (array_key_exists('ai_on_alert', $body)) $cur['ai_on_alert'] = (bool)$body['ai_on_alert'];
+                if (isset($body['zones']) && is_array($body['zones'])) {
+                    foreach ($body['zones'] as $k => $v) {
+                        if ($k === 'reference_date' && is_string($v)) $cur['zones'][$k] = substr($v, 0, 10);
+                        elseif (array_key_exists($k, SPX_DEFAULT_ZONES) && is_numeric($v)) $cur['zones'][$k] = (float)$v;
+                    }
+                }
+                spx_save('settings.json', $cur);
+                @unlink(spx_data_dir() . '/cache.json.php');
+            });
+            spx_out(200, ['settings' => spx_public_settings()]);
+        case 'scan': spx_out(200, spx_scan('manual'));
+        case 'ai': spx_out(200, spx_run_ai(spx_snapshot(), spx_load('state.json', [])['events'] ?? []));
+        case 'test_webhook': spx_notify('SPX monitor: webhook test ✅'); spx_out(200, ['ok' => true]);
+    }
+    spx_out(404, ['error' => 'unknown action']);
+} catch (Throwable $e) {
+    error_log((string)$e);
+    spx_out(500, ['error' => $e->getMessage()]);
+}

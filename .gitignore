@@ -1,0 +1,6 @@
+data/
+webapp/data/
+webapp/vendor/
+.venv/
+.claude/
+__pycache__/

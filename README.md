@@ -4,6 +4,38 @@ English and Chinese documentation for the **SPX Bottom Detection & Risk Monitori
 
 Current prompt version: **November 27, 2026**
 
+## 🖥 Web dashboard (local, one command)
+
+A small web app that shows the **current Level (1/2/3) and action** live, computed by a deterministic rule engine that follows the prompt. You can add AI analysis with your own API key.
+
+**macOS / Linux — one command:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
+```
+
+Then open <http://127.0.0.1:8787>. Run the same command again to update.
+
+**Docker:**
+
+```bash
+docker build -t spx-monitor https://github.com/tuolaji996/spx-vix-bottom-monitor.git
+docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=change-me -v spx-data:/data spx-monitor
+```
+
+**PHP hosting (shared hosting, cPanel, any PHP 8.1+ server):** upload the repository, point the site at `webapp/`, copy `webapp/config.example.php` to `config.php` and set `ADMIN_TOKEN`, then add a cron job: `*/5 * * * * php /path/to/webapp/cron.php`. The Claude provider additionally needs `composer install` inside `webapp/`; OpenAI, Gemini and OpenAI-compatible endpoints work without Composer.
+
+What you get:
+
+- **Live Level + action**, R = VIX/VIX3M, Spread, inversion streak, VVIX and DXY trends, and an SPX zone bar for Scenarios A–D.
+- **Signal checklist**: which bottom-supporting and risk conditions are on right now.
+- **Scheduled scans** at 10:00–16:00 ET hourly plus 17:00 ET on US trading days, holidays and early closes included. Events are deduplicated, and the dashboard stays quiet when nothing new happens.
+- **AI analysis, bring your own key**: Claude, OpenAI, Gemini, or any OpenAI-compatible endpoint (Ollama, DeepSeek, OpenRouter…). The AI receives the prompt and the engine's snapshot and writes the alert in the mandatory format. It can run automatically on new alerts.
+- **Push alerts** to a Discord, Slack or Telegram webhook.
+- **Your data stays local**: API keys are stored only on the server you run, masked in the UI, and sent only to the provider you choose. Settings changes require an admin token whenever the server is reachable from the network.
+
+> The rule engine is an approximation of the prompt's rules (the exact thresholds are in `webapp/engine.py`). It is conditional evidence, not investment advice, and it never trades.
+
 ## What this repository contains
 
 This repository contains one reusable English prompt:
@@ -31,7 +63,7 @@ It evaluates volatility-term-structure inversion, SPX stabilization, staged-accu
 5. Maintain persistent observation and alert history so repeated scans can be deduplicated.
 6. Configure a scheduler and notification channel if you want recurring alerts.
 
-The prompt defines the monitoring logic. It does not itself fetch data, run a scheduler, store state, or send notifications.
+The prompt itself only defines the monitoring logic. The web dashboard above adds data fetching, scheduling, state, and notifications.
 
 ## Recommended schedule
 
@@ -106,6 +138,55 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 
 📄 **原理说明与 20 年回测报告（PDF）：** [docs/spx-bottom-system-guide.pdf](./docs/spx-bottom-system-guide.pdf) —— 四层过滤架构、信号触发后的涨幅空间、胜率与防踩坑机制。
 
+## 🖥 网页版（本地一行命令部署）
+
+打开网页就能实时看到**当前处于哪个 Level、该做什么动作**。评级由规则引擎按 Prompt 的规则计算，不需要 AI 也能用；想要 AI 解读，可以填入你自己的 API Key。
+
+**macOS / Linux 一行命令：**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
+```
+
+然后打开 <http://127.0.0.1:8787>。再运行一次同一条命令就是更新。
+
+**Docker：**
+
+```bash
+docker build -t spx-monitor https://github.com/tuolaji996/spx-vix-bottom-monitor.git
+docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=改成你的口令 -v spx-data:/data spx-monitor
+```
+
+**PHP 虚拟主机 / cPanel / 任意 PHP 8.1+ 服务器：**
+1. 上传整个仓库，网站根目录指向 `webapp/`。
+2. 把 `webapp/config.example.php` 复制为 `config.php`，并设置 `ADMIN_TOKEN`。
+3. 添加定时任务：`*/5 * * * * php /path/to/webapp/cron.php`。
+
+选 Claude 时还需要在 `webapp/` 里运行 `composer install`；OpenAI、Gemini 和 OpenAI 兼容接口不需要 Composer。
+
+功能：
+
+- **实时 Level 与动作**，以及 R = VIX/VIX3M、Spread、倒挂天数、VVIX / DXY 趋势、SPX 在 A–D 观察区间里的位置。
+- **信号清单**：哪些底部信号、哪些风险信号正在成立。
+- **定时扫描**：美股交易日 10:00–16:00（ET）每小时一次，17:00 收盘复核，自动跳过假日、处理提前收盘。事件会去重，没有新信号就保持安静。
+- **AI 分析（自带 Key）**：支持 Claude、OpenAI、Gemini，以及任何 OpenAI 兼容接口（Ollama 本地模型、DeepSeek、OpenRouter 等）。AI 读取 Prompt 和规则引擎的快照，按强制格式写告警；也可以设置成新告警时自动生成。
+- **推送告警**到 Discord、Slack 或 Telegram webhook。
+- **数据留在本地**：API Key 只存在你自己运行的服务器上，界面里会打码，只发给你选的 AI 提供商。服务器能被外网访问时，修改设置需要管理员口令。
+
+### 常见问题：能不能直接「登录」ChatGPT / Gemini / Claude 账号，或者同步各个 AI 的聊天记录？
+
+不行，这是平台限制：
+- ChatGPT、Gemini、Claude 的网页订阅账号**不对第三方网站开放登录授权**。
+- 它们也**没有读取聊天记录的公开接口**。
+- 用抓网页或拿 Cookie 的方式会违反服务条款，还有封号风险。
+
+可行、也是本项目采用的做法：
+- **API Key**：每家平台都可以申请，按量付费，几分钟就能配好。
+- **本地模型**：用 Ollama，完全免费，数据不出本机。
+- **主动推送**：把告警推到你常用的 Discord、Slack 或 Telegram。这就是「同步消息」的可行替代。
+
+> 规则引擎是 Prompt 规则的近似实现（具体阈值见 `webapp/engine.py`）。它只是条件式证据，不构成投资建议，也绝不会自动下单。
+
 ## 这个 Prompt 做什么
 
 它指导 AI 监控代理分析以下市场数据：
@@ -136,7 +217,7 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 5. 保存每次扫描的观察结果和已发送告警，用于去重。
 6. 如果需要持续提醒，再配置定时任务和通知渠道。
 
-这份 Prompt 只定义监控逻辑。本身不会自动获取行情、运行定时任务、保存历史状态或发送通知。
+Prompt 本身只定义监控逻辑；上面的网页版负责抓取行情、定时扫描、保存状态和发送通知。
 
 ## 推荐监控时间
 

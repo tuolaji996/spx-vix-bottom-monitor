@@ -1,0 +1,2 @@
+# Only needed for the Claude provider. Everything else uses the Python standard library.
+anthropic>=2.14,<3

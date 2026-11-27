@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPX Bottom Monitor</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--ink:#14171f;--muted:#5d6675;--line:#e3e6ec;--soft:#f0f2f5;
+  --l1:#c62828;--l1bg:#fdecec;--l2:#b26a00;--l2bg:#fff4e0;--l3:#0f7b55;--l3bg:#e3f5ee;
+  --accent:#2457c5;--pos:#0f7b55;--neg:#c62828;--zoneA:#cfe3ff;--zoneB:#b9d0f7;--zoneD:#cdeedd;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f1218;--panel:#171b23;--ink:#e8ebf1;--muted:#98a2b3;--line:#272d38;--soft:#1e232d;
+  --l1:#ff6b6b;--l1bg:#3a1c1f;--l2:#f0b04a;--l2bg:#3a2c14;--l3:#3fcf96;--l3bg:#13342a;
+  --accent:#7aa2ff;--pos:#3fcf96;--neg:#ff6b6b;--zoneA:#25406b;--zoneB:#1e3558;--zoneD:#1c4636;}}
+:root[data-theme="dark"]{
+  --bg:#0f1218;--panel:#171b23;--ink:#e8ebf1;--muted:#98a2b3;--line:#272d38;--soft:#1e232d;
+  --l1:#ff6b6b;--l1bg:#3a1c1f;--l2:#f0b04a;--l2bg:#3a2c14;--l3:#3fcf96;--l3bg:#13342a;
+  --accent:#7aa2ff;--pos:#3fcf96;--neg:#ff6b6b;--zoneA:#25406b;--zoneB:#1e3558;--zoneD:#1c4636;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:16px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font-size:20px;margin:0}
+.sub{color:var(--muted);font-size:13px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+button,.btn{font:inherit;font-size:14px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.55;cursor:wait}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.panel h2{font-size:15px;margin:0 0 10px;color:var(--muted);font-weight:600}
+.hero{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;border-width:2px}
+.hero.l1{background:var(--l1bg);border-color:var(--l1)}.hero.l2{background:var(--l2bg);border-color:var(--l2)}.hero.l3{background:var(--l3bg);border-color:var(--l3)}
+.lvnum{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.l1 .lvnum,.l1 .lvtxt{color:var(--l1)}.l2 .lvnum,.l2 .lvtxt{color:var(--l2)}.l3 .lvnum,.l3 .lvtxt{color:var(--l3)}
+.lvtxt{font-size:24px;font-weight:750;margin:2px 0 8px;line-height:1.25}
+.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-weight:650;font-size:14px;background:var(--panel);border:1px solid var(--line)}
+.badge{display:inline-block;font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--muted);margin:2px 4px 2px 0}
+.badge.warn{background:var(--l2bg);color:var(--l2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.card{background:var(--soft);border-radius:10px;padding:10px 12px;min-width:0}
+.card .k{font-size:12px;color:var(--muted)}.card .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.card .d{font-size:12px;font-variant-numeric:tabular-nums}
+.up{color:var(--pos)}.down{color:var(--neg)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.sig{list-style:none;margin:0;padding:0}
+.sig li{display:flex;gap:8px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.sig li:last-child{border-bottom:0}
+.sig .dot{flex:none;width:18px;text-align:center;font-weight:700}
+.sig li.off{color:var(--muted)}
+.zbar{position:relative;height:46px;margin:22px 0 26px;background:var(--soft);border-radius:8px}
+.zone{position:absolute;top:0;bottom:0;border-radius:6px;font-size:11px;display:flex;align-items:center;justify-content:center;color:var(--ink);overflow:hidden;white-space:nowrap}
+.inv{position:absolute;top:-6px;bottom:-6px;width:2px;background:var(--neg)}
+.inv span{position:absolute;bottom:-20px;left:-30px;width:60px;text-align:center;font-size:11px;color:var(--neg)}
+.mark{position:absolute;top:-16px;transform:translateX(-50%);font-size:12px;font-weight:700;white-space:nowrap}
+.mark:after{content:"";display:block;width:2px;height:58px;background:var(--ink);margin:2px auto 0}
+svg.spark{width:100%;height:120px;display:block}
+.ai-out{font-size:14px;line-height:1.6;overflow-x:auto}
+.ai-out table{border-collapse:collapse;margin:8px 0;font-size:13px}.ai-out td,.ai-out th{border:1px solid var(--line);padding:4px 8px}
+.ai-out h1,.ai-out h2,.ai-out h3{font-size:15px;margin:12px 0 6px}
+.err{color:var(--neg);font-size:14px;white-space:pre-wrap}
+.ev{list-style:none;padding:0;margin:0;max-height:320px;overflow:auto}
+.ev li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.ev time{color:var(--muted);font-size:12px;margin-right:6px}
+table.ver{width:100%;border-collapse:collapse;font-size:13px}
+table.ver td,table.ver th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)}
+.tw{overflow-x:auto}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);width:min(560px,calc(100vw - 32px));padding:18px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 3px}
+input,select{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+input[type=checkbox]{width:auto}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.hint{font-size:12px;color:var(--muted)}
+footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
+@media (max-width:720px){.two,.hero{grid-template-columns:1fr}.lvtxt{font-size:20px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1>SPX Bottom Monitor</h1>
+    <div class="sub" id="sub">SPX · VIX · VIX3M · VVIX · DXY</div>
+  </div>
+  <div class="btns">
+    <button id="bLang">EN</button>
+    <button id="bTheme" title="Light / dark">☾</button>
+    <button id="bRefresh">↻ <span data-i="refresh">刷新</span></button>
+    <button id="bScan"><span data-i="scan">立即扫描</span></button>
+    <button id="bSettings">⚙ <span data-i="settings">设置</span></button>
+  </div>
+</header>
+
+<section class="panel hero" id="hero"><div><div class="lvnum">Loading…</div><div class="lvtxt">—</div></div></section>
+
+<section class="panel">
+  <h2 data-i="market">市场数据</h2>
+  <div class="grid" id="cards"></div>
+</section>
+
+<section class="panel">
+  <h2 data-i="zones">SPX 观察区间（条件式，不是保证支撑）</h2>
+  <div class="zbar" id="zbar"></div>
+  <div id="znote" class="hint"></div>
+</section>
+
+<div class="two">
+  <section class="panel"><h2 data-i="pos">支持底部的信号</h2><ul class="sig" id="pos"></ul></section>
+  <section class="panel"><h2 data-i="neg">风险信号</h2><ul class="sig" id="neg"></ul></section>
+</div>
+
+<div class="two">
+  <section class="panel"><h2>R = VIX / VIX3M <span class="hint" data-i="closes60">（近 60 个收盘）</span></h2><div id="rchart"></div></section>
+  <section class="panel"><h2>SPX <span class="hint" data-i="closes60">（近 60 个收盘）</span></h2><div id="schart"></div></section>
+</div>
+
+<section class="panel">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <h2 style="margin:0" data-i="ai">AI 分析</h2>
+    <div class="btns"><span class="hint" id="aiProv"></span><button class="primary" id="bAI" data-i="runai">生成 AI 分析</button></div>
+  </div>
+  <div id="aiOut" class="ai-out" style="margin-top:10px"></div>
+</section>
+
+<div class="two">
+  <section class="panel"><h2 data-i="events">事件记录（去重后）</h2><ul class="ev" id="events"></ul></section>
+  <section class="panel"><h2 data-i="verify">数据核验</h2><div class="tw"><table class="ver" id="ver"></table></div><div id="errs" class="err"></div></section>
+</div>
+
+<footer data-i="disclaimer">规则引擎的结论只是条件式证据，不是投资建议；系统不会自动交易，所有决定由你自己做。数据来自 Yahoo Finance，可能延迟。</footer>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="fSettings">
+    <h2 style="margin:0 0 6px;font-size:17px" data-i="settings">设置</h2>
+    <div class="hint" data-i="keynote">API Key 只保存在你自己部署的服务器 data/ 目录里，不会发到别处（只发给你选的 AI 提供商）。</div>
+    <label data-i="provider">AI 提供商</label>
+    <select name="provider">
+      <option value="">— 不使用 AI（只用规则引擎）—</option>
+      <option value="anthropic">Claude (Anthropic)</option>
+      <option value="openai">OpenAI</option>
+      <option value="gemini">Google Gemini</option>
+      <option value="compatible">OpenAI-compatible（Ollama / DeepSeek / OpenRouter …）</option>
+    </select>
+    <label>API Key</label><input name="api_key" type="password" autocomplete="off" placeholder="sk-…">
+    <div class="row">
+      <div><label data-i="model">模型</label><input name="model" placeholder=""></div>
+      <div><label>Base URL <span class="hint">(compatible)</span></label><input name="base_url" placeholder="http://localhost:11434/v1"></div>
+    </div>
+    <div class="row">
+      <div><label data-i="lang">AI 输出语言</label><select name="language"><option value="zh">中文</option><option value="en">English</option></select></div>
+      <div><label>&nbsp;</label><label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" name="ai_on_alert"> <span data-i="aionalert">新告警时自动生成 AI 分析</span></label></div>
+    </div>
+    <label data-i="webhook">告警推送 Webhook（Discord / Slack / Telegram Bot URL，可选）</label>
+    <div style="display:flex;gap:6px"><input name="webhook_url" placeholder="https://discord.com/api/webhooks/…"><button type="button" id="bHook" data-i="test">测试</button></div>
+    <label data-i="zoneset">观察区间（基准 2026-11-09，市场结构变了请更新）</label>
+    <div class="row">
+      <input name="z_a_low" placeholder="A low"><input name="z_a_high" placeholder="A high">
+      <input name="z_b_low" placeholder="B low"><input name="z_b_high" placeholder="B high">
+      <input name="z_invalidation" placeholder="Invalidation"><input name="z_reference_low" placeholder="Reference low">
+      <input name="z_d_low" placeholder="D low"><input name="z_d_high" placeholder="D high">
+    </div>
+    <label data-i="admin">管理员口令（服务器设置了 SPX_ADMIN_TOKEN / ADMIN_TOKEN 时需要）</label>
+    <input name="admin" type="password" autocomplete="off">
+    <div id="sErr" class="err"></div>
+    <div class="btns" style="justify-content:flex-end;margin-top:14px">
+      <button value="cancel" formnovalidate data-i="cancel">取消</button>
+      <button class="primary" id="bSave" value="save" data-i="save">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const API = a => "api.php?action=" + a;
+const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let LANG = store.get("lang") || "zh", SNAP = null, SETTINGS = null, DEFAULTS = {};
+const T = {
+  zh:{refresh:"刷新",scan:"立即扫描",settings:"设置",market:"市场数据",zones:"SPX 观察区间（条件式，不是保证支撑）",pos:"支持底部的信号",neg:"风险信号",closes60:"（近 60 个收盘）",ai:"AI 分析",runai:"生成 AI 分析",events:"事件记录（去重后）",verify:"数据核验",
+      disclaimer:"规则引擎的结论只是条件式证据，不是投资建议；系统不会自动交易，所有决定由你自己做。数据来自 Yahoo Finance，可能延迟。",
+      keynote:"API Key 只保存在你自己部署的服务器 data/ 目录里，只会发给你选的 AI 提供商。",provider:"AI 提供商",model:"模型",lang:"AI 输出语言",aionalert:"新告警时自动生成 AI 分析",webhook:"告警推送 Webhook（Discord / Slack / Telegram Bot URL，可选）",test:"测试",
+      zoneset:"观察区间（基准 2026-11-09，市场结构变了请更新）",admin:"管理员口令（服务器设置了 SPX_ADMIN_TOKEN / ADMIN_TOKEN 时需要）",cancel:"取消",save:"保存",
+      action:"动作",streak:"倒挂天数",session:"美股时段",updated:"更新",noai:"未配置 AI。点 ⚙ 设置，填入 Claude / OpenAI / Gemini 的 API Key，或本地 Ollama。",noev:"暂无新事件（没有新信号时系统保持安静）。",
+      stale:"⚠ 价格区间可能已过时：SPX 已连续 {n} 个收盘低于失效线，或远离所有区间。请在设置里按最新结构更新。",cur:"当前",inval:"失效线",
+      th:["指标","代码","报价时间 (ET)","最后 K 线","状态"],intraday:"盘中未确认",official:"收盘确认",lastres:"最近一次正式解除",ago:"个交易日前",days:"日",prov:"盘中已回落到 R ≤ 1（未经收盘确认）",
+      lastscan:"上次扫描",thinking:"AI 分析中…（可能需要一两分钟）"},
+  en:{refresh:"Refresh",scan:"Scan now",settings:"Settings",market:"Market data",zones:"SPX observation zones (conditional, not guaranteed support)",pos:"Bottom-supporting signals",neg:"Risk signals",closes60:"(last 60 closes)",ai:"AI analysis",runai:"Run AI analysis",events:"Event log (deduplicated)",verify:"Data verification",
+      disclaimer:"Rule-engine output is conditional evidence, not investment advice. Nothing trades automatically; every decision is yours. Yahoo Finance data may be delayed.",
+      keynote:"Your API key is stored only in the data/ folder of the server you deployed, and is sent only to the AI provider you pick.",provider:"AI provider",model:"Model",lang:"AI output language",aionalert:"Run AI automatically on new alerts",webhook:"Alert webhook (Discord / Slack / Telegram bot URL, optional)",test:"Test",
+      zoneset:"Observation zones (from 2026-11-09 — update when structure changes)",admin:"Admin token (if the server sets SPX_ADMIN_TOKEN / ADMIN_TOKEN)",cancel:"Cancel",save:"Save",
+      action:"Action",streak:"Inversion days",session:"US session",updated:"Updated",noai:"No AI configured. Open ⚙ Settings and add a Claude / OpenAI / Gemini key, or a local Ollama endpoint.",noev:"No new events yet (the monitor stays silent without a new signal).",
+      stale:"⚠ Zones may be outdated: SPX has closed below the invalidation line for {n} sessions, or is far from every zone. Update them in Settings.",cur:"Now",inval:"Invalidation",
+      th:["Indicator","Symbol","Quote time (ET)","Last bar","Status"],intraday:"Intraday unconfirmed",official:"Official close",lastres:"Last official resolution",ago:"sessions ago",days:"d",prov:"Intraday back to R ≤ 1 (not confirmed by a close)",
+      lastscan:"Last scan",thinking:"Running AI analysis… (can take a minute or two)"}
+};
+const t = k => (T[LANG] && T[LANG][k]) || T.zh[k] || k;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (x, d=2) => x == null ? "—" : Number(x).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const chg = x => x == null ? "" : `<span class="${x>=0?"up":"down"}">${x>=0?"+":""}${num(x)}%</span>`;
+const fmtT = s => s ? s.replace("T"," ").slice(0,16) : "—";
+
+async function api(action, body){
+  const opt = body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"spx-monitor","X-Admin-Token":store.get("admin")||""},body:JSON.stringify(body)};
+  const r = await fetch(API(action), opt);
+  let j; try { j = await r.json(); } catch(e){ throw new Error("HTTP " + r.status); }
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+function applyI18n(){
+  document.documentElement.lang = LANG === "zh" ? "zh" : "en";
+  document.querySelectorAll("[data-i]").forEach(el => el.textContent = t(el.dataset.i));
+  $("#bLang").textContent = LANG === "zh" ? "EN" : "中文";
+}
+
+function renderHero(s, lastScan){
+  const h = $("#hero");
+  if (!s.ok){ h.className = "panel hero l1"; h.innerHTML = `<div><div class="lvnum">Data</div><div class="lvtxt">${esc(s.summary)}</div></div>`; return; }
+  h.className = "panel hero l" + s.level;
+  const ts = s.term_structure;
+  h.innerHTML = `<div>
+      <div class="lvnum">Market Classification</div>
+      <div class="lvtxt">${esc(s.level_text[LANG])}</div>
+      <span class="pill">${t("action")}: ${esc(s.action_text[LANG])}</span>
+      <div style="margin-top:8px">
+        <span class="badge ${s.confirmation.startsWith("Intraday")?"warn":""}">${s.confirmation.startsWith("Intraday")?t("intraday"):t("official")}</span>
+        <span class="badge">${t("session")}: ${esc(s.session)}</span>
+        <span class="badge">${t("updated")}: ${fmtT(s.generated_at)} ET</span>
+        ${lastScan?`<span class="badge">${t("lastscan")}: ${fmtT(lastScan.at)} (${esc(lastScan.reason)})</span>`:""}
+        ${ts.provisional_resolution?`<span class="badge warn">${t("prov")}</span>`:""}
+      </div></div>
+    <div style="text-align:right"><div class="lvnum">R</div><div class="lvtxt" style="font-size:34px">${num(ts.r,3)}</div><div class="hint">${t("streak")}: ${ts.inversion_streak}</div></div>`;
+}
+
+function renderCards(s){
+  const ts = s.term_structure, vv = s.vvix || {}, dx = s.dxy || {};
+  const lr = ts.last_resolution;
+  const c = [
+    ["SPX", num(s.spx.latest), chg(s.spx.chg_pct)],
+    ["VIX", num(s.vix.latest), chg(s.vix.chg_pct)],
+    ["VIX3M", num(s.vix3m.latest), chg(s.vix3m.chg_pct)],
+    ["R = VIX/VIX3M", num(ts.r,3), `prev close ${num(ts.r_prev_close,3)}`],
+    ["Spread", num(ts.spread), ts.state],
+    ["VVIX", num(vv.latest), `${chg(vv.chg_pct)} · 3d ${chg(vv.trend3_pct)}`],
+    ["DXY", num(dx.latest,3), `${chg(dx.chg_pct)} · 3d ${chg(dx.trend3_pct)} · 5d ${chg(dx.trend5_pct)}`],
+    [t("streak"), ts.inversion_streak, esc(ts.duration_note)],
+    [t("lastres"), lr ? esc(lr.date) : "—", lr ? `${lr.inversion_days}${t("days")} · ${lr.sessions_ago} ${t("ago")}` : ""],
+  ];
+  $("#cards").innerHTML = c.map(([k,v,d]) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${v}</div><div class="d">${d}</div></div>`).join("");
+}
+
+function renderZones(s){
+  const z = s.zones, p = s.spx.latest;
+  const lo = Math.min(p, z.invalidation, z.b_low) * 0.985, hi = Math.max(p, z.d_high) * 1.01;
+  const x = v => ((v - lo) / (hi - lo) * 100).toFixed(2) + "%";
+  const w = (a,b) => ((b - a) / (hi - lo) * 100).toFixed(2) + "%";
+  const zone = (a,b,c,l) => `<div class="zone" style="left:${x(a)};width:${w(a,b)};background:${c}" title="${a}–${b}">${l}</div>`;
+  $("#zbar").innerHTML = zone(z.b_low,z.b_high,"var(--zoneB)","B") + zone(z.a_low,z.a_high,"var(--zoneA)","A") + zone(z.d_low,z.d_high,"var(--zoneD)","D")
+    + `<div class="inv" style="left:${x(z.invalidation)}"><span>${t("inval")} ${num(z.invalidation,0)}</span></div>`
+    + `<div class="mark" style="left:${x(p)}">${t("cur")} ${num(p,0)}</div>`;
+  const zl = {A:"Scenario A 7,480–7,500",B:"Scenario B 7,350–7,400",C:"Scenario C — below invalidation",D:"Scenario D trend zone",above_D:"Above D",between:"Between zones"};
+  $("#znote").innerHTML = `Zone: <b>${esc(zl[s.spx.zone]||s.spx.zone)}</b> · ref ${esc(z.reference_date)} close ${num(z.reference_close)} · 20d low ${num(s.spx.low20)}`
+    + (s.spx.zones_stale ? `<div class="badge warn" style="display:block;margin-top:6px">${t("stale").replace("{n}", s.spx.sessions_below_invalidation)}</div>` : "");
+}
+
+function renderSignals(s){
+  const li = (x, good) => `<li class="${x.on?"":"off"}"><span class="dot" style="color:${x.on?(good?"var(--pos)":"var(--neg)"):"var(--muted)"}">${x.on?(good?"✓":"✕"):"·"}</span>${esc(x[LANG])}</li>`;
+  $("#pos").innerHTML = s.signals.positive.map(x => li(x,true)).join("");
+  $("#neg").innerHTML = s.signals.negative.map(x => li(x,false)).join("");
+}
+
+function spark(el, pts, key, ref){
+  if (!pts || pts.length < 2){ el.innerHTML = ""; return; }
+  const W = 600, H = 120, P = 6, ys = pts.map(p => p[key]);
+  let mn = Math.min(...ys), mx = Math.max(...ys);
+  if (ref != null){ mn = Math.min(mn, ref); mx = Math.max(mx, ref); }
+  const sx = i => P + i * (W - 2*P) / (pts.length - 1), sy = v => H - P - (v - mn) / ((mx - mn) || 1) * (H - 2*P);
+  const d = ys.map((v,i) => (i?"L":"M") + sx(i).toFixed(1) + " " + sy(v).toFixed(1)).join(" ");
+  const last = ys[ys.length-1];
+  el.innerHTML = `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(key)} history">
+    ${ref!=null?`<line x1="0" x2="${W}" y1="${sy(ref)}" y2="${sy(ref)}" stroke="var(--neg)" stroke-dasharray="4 4" stroke-width="1"/>`:""}
+    <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    <circle cx="${sx(ys.length-1)}" cy="${sy(last)}" r="3.5" fill="var(--accent)"/></svg>
+    <div class="hint" style="display:flex;justify-content:space-between"><span>${esc(pts[0].date)}</span><span>min ${num(Math.min(...ys),key==="r"?3:0)} · max ${num(Math.max(...ys),key==="r"?3:0)}</span><span>${esc(pts[pts.length-1].date)}</span></div>`;
+}
+
+function renderVerify(s){
+  const names = {spx:"S&P 500",vix:"VIX",vix3m:"VIX3M",vvix:"VVIX",dxy:"DXY"};
+  const th = t("th");
+  $("#ver").innerHTML = `<tr>${th.map(h=>`<th>${h}</th>`).join("")}</tr>` + Object.keys(names).map(k => {
+    const q = (s.quotes||{})[k];
+    return `<tr><td>${names[k]}</td><td><a href="${esc(s.sources[k])}" target="_blank" rel="noopener">${esc(q?q.symbol:"—")}</a></td><td>${q?fmtT(q.quote_time):"missing"}</td><td>${q?esc(q.last_bar_date):"—"}</td><td>${q?(q.status==="official_close"?t("official"):t("intraday")):"—"}</td></tr>`;
+  }).join("");
+  $("#errs").textContent = (s.errors||[]).join("\n");
+}
+
+function md(src){
+  const lines = esc(src).split("\n"); let out = [], inList = false, tbl = [];
+  const inline = s => s.replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<code>$1</code>");
+  const flushT = () => { if (!tbl.length) return; const rows = tbl.filter(r => !/^\|?\s*:?-{2,}/.test(r));
+    out.push("<table>" + rows.map((r,i) => "<tr>" + r.replace(/^\||\|$/g,"").split("|").map(c => i?`<td>${inline(c.trim())}</td>`:`<th>${inline(c.trim())}</th>`).join("") + "</tr>").join("") + "</table>"); tbl = []; };
+  for (const l of lines){
+    if (/^\s*\|/.test(l)){ tbl.push(l.trim()); continue; } else flushT();
+    const h = l.match(/^(#{1,4})\s+(.*)/);
+    const li = l.match(/^\s*[-*]\s+(.*)/);
+    if (li){ if(!inList){out.push("<ul>");inList=true;} out.push(`<li>${inline(li[1])}</li>`); continue; }
+    if (inList){ out.push("</ul>"); inList = false; }
+    if (h) out.push(`<h3>${inline(h[2])}</h3>`); else if (l.trim()) out.push(`<p>${inline(l)}</p>`);
+  }
+  flushT(); if (inList) out.push("</ul>");
+  return out.join("");
+}
+
+function renderAI(entry){
+  const o = $("#aiOut");
+  if (!entry){ o.innerHTML = `<div class="hint">${t("noai")}</div>`; return; }
+  const head = `<div class="hint">${fmtT(entry.at)} · ${esc(entry.provider)} ${esc(entry.model||"")} · engine Level ${esc(entry.level)}</div>`;
+  o.innerHTML = head + (entry.error ? `<div class="err">${esc(entry.error)}</div>` : md(entry.text || ""));
+}
+
+async function loadStatus(){
+  $("#bRefresh").disabled = true;
+  try {
+    const j = await api("status"); SNAP = j.snapshot;
+    renderHero(SNAP, j.last_scan);
+    $("#sub").textContent = `SPX · VIX · VIX3M · VVIX · DXY — backend: ${j.backend}`;
+    if (SNAP.ok){ renderCards(SNAP); renderZones(SNAP); renderSignals(SNAP);
+      spark($("#rchart"), SNAP.term_structure.history, "r", 1); spark($("#schart"), SNAP.spx.history, "close", SNAP.zones.invalidation); }
+    renderVerify(SNAP);
+  } catch(e){ $("#hero").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  finally { $("#bRefresh").disabled = false; }
+}
+async function loadEvents(){
+  try { const j = await api("events");
+    $("#events").innerHTML = j.events.length ? j.events.map(e => `<li><time>${fmtT(e.at)}</time><b>L${esc(e.level)}</b> ${esc(e[LANG])}</li>`).join("") : `<li class="hint">${t("noev")}</li>`;
+  } catch(e){}
+}
+async function loadAI(){
+  try { const j = await api("ai_log"); renderAI(j.log[0]); } catch(e){}
+}
+async function loadSettings(){
+  const j = await api("settings"); SETTINGS = j.settings; DEFAULTS = j.default_models || {};
+  const p = SETTINGS.provider; $("#aiProv").textContent = p ? `${p} · ${SETTINGS.model || DEFAULTS[p] || ""}` : "";
+}
+
+function fillForm(){
+  const f = $("#fSettings"), s = SETTINGS;
+  for (const k of ["provider","api_key","model","base_url","language","webhook_url"]) f.elements[k].value = s[k] || "";
+  f.elements.ai_on_alert.checked = !!s.ai_on_alert;
+  for (const k of ["a_low","a_high","b_low","b_high","invalidation","reference_low","d_low","d_high"]) f.elements["z_"+k].value = s.zones[k];
+  f.elements.admin.value = store.get("admin") || "";
+  f.elements.model.placeholder = DEFAULTS[s.provider] || "";
+  $("#sErr").textContent = "";
+}
+$("#fSettings").elements.provider.addEventListener("change", e => { $("#fSettings").elements.model.placeholder = DEFAULTS[e.target.value] || ""; });
+
+$("#bSettings").onclick = async () => { await loadSettings(); fillForm(); $("#dlg").showModal(); };
+$("#bSave").onclick = async ev => {
+  ev.preventDefault(); const f = $("#fSettings").elements;
+  store.set("admin", f.admin.value);
+  const zones = {}; for (const k of ["a_low","a_high","b_low","b_high","invalidation","reference_low","d_low","d_high"]) zones[k] = f["z_"+k].value;
+  const body = {provider:f.provider.value, model:f.model.value, base_url:f.base_url.value, language:f.language.value,
+    ai_on_alert:f.ai_on_alert.checked, webhook_url:f.webhook_url.value, api_key:f.api_key.value, zones};
+  try { await api("settings", body); $("#dlg").close(); await loadSettings(); loadStatus(); }
+  catch(e){ $("#sErr").textContent = e.message; }
+};
+$("#bHook").onclick = async () => {
+  try { await $("#bSave").onclick(new Event("click")); await api("test_webhook", {}); $("#bHook").textContent = "✓"; }
+  catch(e){ $("#sErr").textContent = e.message; }
+};
+$("#bRefresh").onclick = () => { loadStatus(); loadEvents(); loadAI(); };
+$("#bScan").onclick = async () => {
+  const b = $("#bScan"); b.disabled = true;
+  try { await api("scan", {}); await Promise.all([loadStatus(), loadEvents(), loadAI()]); }
+  catch(e){ alert(e.message); } finally { b.disabled = false; }
+};
+$("#bAI").onclick = async () => {
+  const b = $("#bAI"); b.disabled = true; $("#aiOut").innerHTML = `<div class="hint">${t("thinking")}</div>`;
+  try { renderAI(await api("ai", {})); } catch(e){ $("#aiOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  finally { b.disabled = false; }
+};
+$("#bLang").onclick = () => { LANG = LANG === "zh" ? "en" : "zh"; store.set("lang", LANG); applyI18n(); if (SNAP){ loadStatus(); loadEvents(); } };
+$("#bTheme").onclick = () => { const r = document.documentElement, cur = r.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  r.dataset.theme = cur === "dark" ? "light" : "dark"; store.set("theme", r.dataset.theme); };
+if (store.get("theme")) document.documentElement.dataset.theme = store.get("theme");
+
+applyI18n(); loadStatus(); loadEvents(); loadAI(); loadSettings().catch(()=>{});
+setInterval(() => { if (!document.hidden){ loadStatus(); loadEvents(); } }, 60000);
+</script>
+</body>
+</html>
