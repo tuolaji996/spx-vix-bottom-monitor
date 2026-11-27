@@ -10,6 +10,8 @@ This repository contains one reusable English prompt:
 
 - [SPX-VIX-Bottom-Detection-Prompt.md](./SPX-VIX-Bottom-Detection-Prompt.md)
 
+📄 **Backtest guide (Chinese PDF, 2007–2026, 4,998 trading days):** [docs/spx-bottom-system-guide.pdf](./docs/spx-bottom-system-guide.pdf) — how the four-layer filter works, the return range after a signal, win rates, and what goes wrong without the VVIX filter.
+
 The prompt instructs an evidence-driven monitoring agent to review:
 
 - S&P 500 Index (`^GSPC`)
@@ -101,6 +103,8 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 本仓库提供一份可复用的英文监控 Prompt：
 
 - [SPX-VIX-Bottom-Detection-Prompt.md](./SPX-VIX-Bottom-Detection-Prompt.md)
+
+📄 **原理说明与 20 年回测报告（PDF）：** [docs/spx-bottom-system-guide.pdf](./docs/spx-bottom-system-guide.pdf) —— 四层过滤架构、信号触发后的涨幅空间、胜率与防踩坑机制。
 
 ## 这个 Prompt 做什么
 
