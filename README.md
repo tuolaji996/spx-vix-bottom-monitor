@@ -1,6 +1,8 @@
 # SPX / VIX Bottom Monitor
 
-English and Chinese documentation for the **SPX Bottom-Detection & Volatility Risk Monitor** prompt.
+English and Chinese documentation for the **SPX Bottom Detection & Risk Monitoring System** prompt (SPX + VIX + VIX3M + VVIX + DXY).
+
+Current prompt version: **November 27, 2026**
 
 ## What this repository contains
 
@@ -14,15 +16,16 @@ The prompt instructs an evidence-driven monitoring agent to review:
 - Cboe Volatility Index (`^VIX`)
 - Three-month Volatility Index (`^VIX3M`)
 - Volatility-of-volatility Index (`^VVIX`)
+- US Dollar Index (`DX-Y.NYB`) — supplementary macro confirmation
 
-It evaluates volatility-term-structure inversion, SPX stabilization, staged-entry conditions, trend confirmation, and invalidation risk.
+It evaluates volatility-term-structure inversion, SPX stabilization, staged-accumulation conditions, trend confirmation, DXY cross-market confirmation, and invalidation risk.
 
 ## How to use
 
 1. Open [SPX-VIX-Bottom-Detection-Prompt.md](./SPX-VIX-Bottom-Detection-Prompt.md).
 2. Copy the complete prompt.
 3. Paste it into the AI agent, scheduled workflow, or monitoring system you use.
-4. Provide access to reliable market data for `^GSPC`, `^VIX`, `^VIX3M`, and `^VVIX`.
+4. Provide access to reliable market data for `^GSPC`, `^VIX`, `^VIX3M`, `^VVIX`, and `DX-Y.NYB`.
 5. Maintain persistent observation and alert history so repeated scans can be deduplicated.
 6. Configure a scheduler and notification channel if you want recurring alerts.
 
@@ -43,7 +46,7 @@ If your platform uses another timezone, convert the schedule carefully and label
 
 The prompt calculates:
 
-`R = VIX / VIX3M`
+`R = VIX / VIX3M` and `Spread = VIX − VIX3M`
 
 A completed inversion day requires a finalized closing `R > 1`. A formal resolution requires a finalized close transitioning from `R > 1` to `R <= 1`.
 
@@ -55,23 +58,32 @@ Important distinctions:
 - Rising VVIX, fresh SPX lows, renewed inversion, or stale data weaken it.
 - Alerts must identify the data date, timestamp, source, delay, and confidence limits.
 
+## DXY confirmation
+
+DXY (`DX-Y.NYB`) is tracked each scan: latest level, % change from previous close, and 3-day / 5-day trends.
+
+- **Risk deterioration:** DXY strengthening together with a worsening VIX/VIX3M inversion, rising VVIX, and weakening SPX.
+- **Bottom confirmation:** DXY weakening together with inversion resolution, falling VVIX, and SPX stabilization.
+- DXY is a supplementary indicator only — never a standalone buy/sell trigger, never assumed to be permanently negatively correlated with equities, and never used to override risk controls.
+- Timing differences between DXY and US equity closes must be disclosed.
+
 ## Alert levels
 
 Every meaningful alert uses one rating and one action:
 
-- **LEVEL 1 — NO RELIABLE BOTTOM / HIGH RISK**
-- **LEVEL 2 — POSSIBLE BASE FORMATION / AWAIT CONFIRMATION**
-- **LEVEL 3 — CANDIDATE STAGED-ENTRY WINDOW / NOT A GUARANTEED BOTTOM**
+- **Level 1 — No Reliable Bottom / Elevated Risk**
+- **Level 2 — Potential Bottom Formation / Confirmation Pending**
+- **Level 3 — Potential Staged Accumulation Window / Not an Absolute Bottom**
 
 Possible actions:
 
-- **CONSIDER A SMALL ADD NOW**
-- **KEEP WAITING**
-- **PAUSE ADDS / STRATEGY MAY BE INVALID**
+- **Consider a Small Incremental Addition Now**
+- **Continue Waiting**
+- **Suspend Accumulation / Potential Strategy Invalidation**
 
 ## Data and safety notes
 
-- Prefer Yahoo Finance data and cross-check Cboe official data when necessary.
+- Prefer Yahoo Finance data and cross-check Cboe, ICE, or other reliable sources when necessary.
 - Do not treat unsynchronized intraday values as simultaneous.
 - Do not convert provisional values into final confirmations.
 - Do not invent missing values or economic-calendar events.
@@ -83,6 +95,8 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 ---
 
 # SPX / VIX Bottom Monitor（中文说明）
+
+当前 Prompt 版本：**2026 年 11 月 27 日**（SPX + VIX + VIX3M + VVIX + DXY）
 
 本仓库提供一份可复用的英文监控 Prompt：
 
@@ -96,6 +110,7 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 - Cboe 波动率指数（`^VIX`）
 - 三个月波动率指数（`^VIX3M`）
 - 波动率的波动率指数（`^VVIX`）
+- 美元指数（`DX-Y.NYB`）——辅助宏观确认指标
 
 监控内容包括：
 
@@ -105,6 +120,7 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 - VVIX 是否下降或继续恶化
 - 分批加仓候选窗口
 - 趋势确认
+- 美元指数（DXY）是否支持或背离整体判断
 - 原有抄底计划失效
 
 ## 怎么使用
@@ -112,7 +128,7 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 1. 打开 [SPX-VIX-Bottom-Detection-Prompt.md](./SPX-VIX-Bottom-Detection-Prompt.md)。
 2. 复制完整英文 Prompt。
 3. 粘贴到你使用的 AI、自动化工作流或市场监控系统中。
-4. 为系统提供 `^GSPC`、`^VIX`、`^VIX3M` 和 `^VVIX` 的可靠数据。
+4. 为系统提供 `^GSPC`、`^VIX`、`^VIX3M`、`^VVIX` 和 `DX-Y.NYB` 的可靠数据。
 5. 保存每次扫描的观察结果和已发送告警，用于去重。
 6. 如果需要持续提醒，再配置定时任务和通知渠道。
 
@@ -132,7 +148,7 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 
 计算：
 
-`R = VIX / VIX3M`
+`R = VIX / VIX3M`，`Spread = VIX − VIX3M`
 
 只有当最终收盘数据满足 `R > 1` 时，才算一个完整的期限结构倒挂日。
 
@@ -146,23 +162,32 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 - VVIX 上升、SPX 创出新低、倒挂重新恶化或数据不同步，都会降低信号可信度。
 - 每次告警都必须说明数据日期、美国东部时间、来源、延迟、确认类型和置信度限制。
 
+## 美元指数（DXY）确认
+
+每次扫描记录 DXY 最新值、较前收盘涨跌幅，以及 3 日 / 5 日趋势。
+
+- **风险加剧：** DXY 走强，同时 VIX/VIX3M 倒挂恶化、VVIX 上升、SPX 走弱。
+- **底部确认增强：** DXY 走弱，同时倒挂解除、VVIX 下降、SPX 企稳。
+- DXY 只是辅助确认指标：不能单独发出买卖信号，不能假设它与股市永远负相关，也不能凌驾于原有风控之上。
+- 收盘复核时需说明 DXY 与美股收盘时间的差异。
+
 ## 告警等级
 
 每条重要告警必须使用一个等级和一个动作：
 
-- **LEVEL 1 — 没有可靠底部，高风险**
-- **LEVEL 2 — 可能正在筑底，等待确认**
-- **LEVEL 3 — 候选分批入场窗口，不代表底部已确定**
+- **Level 1 — 没有可靠底部 / 风险偏高**
+- **Level 2 — 可能正在筑底 / 等待确认**
+- **Level 3 — 候选分批建仓窗口 / 不代表绝对底部**
 
 动作只能选择一个：
 
 - **可以考虑少量加仓**
 - **继续等待**
-- **暂停加仓，原策略可能已经失效**
+- **暂停加仓 / 原策略可能失效**
 
 ## 数据与风险说明
 
-- 优先使用 Yahoo Finance，并在必要时与 Cboe 官方数据交叉核对。
+- 优先使用 Yahoo Finance，并在必要时与 Cboe、ICE 或其他可靠来源交叉核对。
 - 不要把时间不同步的盘中数据当作同时发生的数据。
 - 不要把临时收盘或延迟数据当成最终确认。
 - 缺失数据不能猜测，矛盾数据要降低置信度。
