@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "ci/**", "fix/**", "feature/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  engine-tests:
+    name: Engine tests + Python/PHP parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: php -v && python3 -V
+      - run: python3 tests/test_engine.py
+
+  install-macos:
+    name: One-line install on macOS (${{ matrix.mode }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # default: runner's Homebrew Python · stock: only /usr/bin (Apple's Python 3.9, no uv) like a fresh Mac
+        mode: [default, stock]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run install.sh and wait for the dashboard
+        env:
+          MODE: ${{ matrix.mode }}
+          SPX_REF: ${{ github.head_ref || github.ref_name }}
+          SPX_DIR: ${{ runner.temp }}/spx
+          SPX_PORT: "8787"
+        run: |
+          if [ "$MODE" = stock ]; then
+            export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+            rm -f "$HOME/.local/bin/uv" "$HOME/.local/bin/uvx"
+          fi
+          echo "python3: $(command -v python3) $(python3 -V 2>&1 || true)"
+          echo "uv: $(command -v uv || echo none)"
+          bash install.sh > install.log 2>&1 &
+          ok=""
+          for i in $(seq 1 120); do
+            if curl -fsS "http://127.0.0.1:$SPX_PORT/api.php?action=health"; then ok=1; break; fi
+            sleep 2
+          done
+          echo; echo "----- install.log -----"; cat install.log
+          [ -n "$ok" ] || { echo "dashboard did not come up"; exit 1; }
+          "$SPX_DIR/.venv/bin/python" -c "import sys, anthropic; print('venv python', sys.version.split()[0], '· anthropic', anthropic.__version__); assert sys.version_info >= (3, 10)"
+          curl -fsS -o /dev/null -w "index.html %{http_code}\n" "http://127.0.0.1:$SPX_PORT/"
+          curl -fsS "http://127.0.0.1:$SPX_PORT/api.php?action=status" | head -c 400; echo
+          if [ "$MODE" = stock ]; then grep -q "installing uv" install.log || echo "note: uv was already available"; fi
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t spx-monitor .
+      - name: Run container and check the dashboard
+        run: |
+          docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=ci-token-0123456789abcdef -v spx-data:/data spx-monitor
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8787/api.php?action=health && break; sleep 2; done
+          echo
+          curl -fsS -o /dev/null -w "index.html %{http_code}\n" http://127.0.0.1:8787/
+          docker exec spx python -c "import anthropic; print('anthropic', anthropic.__version__)"
+          # settings change needs the admin token
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H 'X-Requested-With: spx-monitor' -H 'Content-Type: application/json' -d '{"language":"en"}' "http://127.0.0.1:8787/api.php?action=settings")
+          echo "settings without token: $code"; [ "$code" != 200 ]
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H 'X-Requested-With: spx-monitor' -H 'X-Admin-Token: ci-token-0123456789abcdef' -H 'Content-Type: application/json' -d '{"language":"en"}' "http://127.0.0.1:8787/api.php?action=settings")
+          echo "settings with token: $code"; [ "$code" = 200 ]
+          docker logs spx | tail -20

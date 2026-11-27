@@ -4,12 +4,14 @@
 #   curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
 #
 # Then open http://127.0.0.1:8787
-# Re-run the same command to update. Env vars: SPX_DIR (install dir), SPX_PORT (default 8787).
+# Re-run the same command to update. Env vars: SPX_DIR (install dir), SPX_PORT (default 8787),
+# SPX_REF (branch to install, default main).
 set -euo pipefail
 
 REPO="https://github.com/tuolaji996/spx-vix-bottom-monitor"
 DIR="${SPX_DIR:-$HOME/spx-vix-bottom-monitor}"
 PORT="${SPX_PORT:-8787}"
+REF="${SPX_REF:-main}"
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -41,11 +43,11 @@ if [ -d "$DIR/.git" ] && [ -n "$HAS_GIT" ]; then
   git -C "$DIR" pull --ff-only --quiet
 elif [ -n "$HAS_GIT" ] && [ ! -f "$DIR/webapp/server.py" ]; then
   say "Downloading to $DIR"
-  git clone --depth 1 --quiet "$REPO.git" "$DIR"
+  git clone --depth 1 --quiet --branch "$REF" "$REPO.git" "$DIR"
 else
   say "Downloading to $DIR (using tarball)"
   mkdir -p "$DIR"
-  curl -fsSL "$REPO/archive/refs/heads/main.tar.gz" | tar -xz -C "$DIR" --strip-components=1
+  curl -fsSL "$REPO/archive/refs/heads/$REF.tar.gz" | tar -xz -C "$DIR" --strip-components=1
 fi
 cd "$DIR"
 
