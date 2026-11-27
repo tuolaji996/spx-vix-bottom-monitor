@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import engine  # noqa: E402
 import ai  # noqa: E402
+import updater  # noqa: E402
 
 DATA = os.environ.get("SPX_DATA_DIR", os.path.join(os.path.dirname(HERE), "data"))  # outside webapp/ (web root for PHP)
 os.makedirs(DATA, exist_ok=True)
@@ -35,7 +36,7 @@ CACHE_SECONDS = 60
 SECRET_FIELDS = ("api_key",)
 DEFAULT_SETTINGS = {
     "provider": "", "api_key": "", "model": "", "base_url": "", "language": "zh",
-    "ai_on_alert": False, "webhook_url": "", "zones": dict(engine.DEFAULT_ZONES),
+    "ai_on_alert": False, "webhook_url": "", "auto_update": True, "zones": dict(engine.DEFAULT_ZONES),
 }
 _cache = {"at": 0.0, "snap": None}
 PLACEHOLDER_TOKENS = {"change-me", "change-me-to-a-long-random-string", "changeme", "password"}
@@ -219,10 +220,30 @@ def scheduler():
         time.sleep(20)
 
 
+def auto_updater():
+    """Every 30 min: if a newer GitHub release exists and auto-update is on, install it and restart.
+    Never inside the first minutes of an hour (scheduled scans run then)."""
+    time.sleep(90)
+    while True:
+        try:
+            now = datetime.now(engine.ET)
+            if settings().get("auto_update") and now.minute >= 8:
+                info = updater.check()
+                if info.get("available") and info.get("can_apply"):
+                    res = updater.apply()
+                    print(f"auto-update: {res}", flush=True)
+                    if res.get("updated"):
+                        updater.restart_soon(2)
+                        return
+        except Exception:
+            traceback.print_exc()
+        time.sleep(1800)
+
+
 # ------------------------------------------------------------------ http
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "SPXMonitor/1.0"
+    server_version = "SPXMonitor/" + updater.current_version()
 
     def log_message(self, fmt, *args):
         if "/api.php" not in (args[0] if args else ""):
@@ -273,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                 snap = snapshot()
                 state = load("state.json", {})
                 return self._send(200, {"snapshot": snap, "last_scan": state.get("last_scan"),
-                                        "backend": "python", "admin_required": bool(ADMIN_TOKEN) or not LOCAL_ONLY,
+                                        "backend": "python", "version": updater.current_version(), "admin_required": bool(ADMIN_TOKEN) or not LOCAL_ONLY,
                                         "pending_alerts": len(state.get("pending") or [])})
             if action == "events":
                 return self._send(200, {"events": load("state.json", {}).get("events", [])[::-1]})
@@ -282,7 +303,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == "ai_log":
                 return self._send(200, {"log": load("ai_log.json", [])[::-1]})
             if action == "health":
-                return self._send(200, {"ok": True})
+                return self._send(200, {"ok": True, "version": updater.current_version()})
+            if action == "version":
+                return self._send(200, updater.check(force=parse_qs(u.query).get("refresh") == ["1"]))
         except Exception as e:
             traceback.print_exc()
             return self._send(500, {"error": str(e)})
@@ -326,8 +349,9 @@ class Handler(BaseHTTPRequestHandler):
                     elif (cur["provider"], cur["base_url"]) != old_target:
                         # never send a stored key to a different provider/endpoint than it was entered for
                         cur["api_key"] = ""
-                    if "ai_on_alert" in body:
-                        cur["ai_on_alert"] = bool(body["ai_on_alert"])
+                    for flag in ("ai_on_alert", "auto_update"):
+                        if flag in body:
+                            cur[flag] = bool(body[flag])
                     if isinstance(body.get("zones"), dict):
                         for k, v in body["zones"].items():
                             if k in engine.DEFAULT_ZONES and k != "reference_date":
@@ -347,6 +371,12 @@ class Handler(BaseHTTPRequestHandler):
             if action == "ai":
                 snap = snapshot()
                 return self._send(200, run_ai(snap, load("state.json", {}).get("events", [])))
+            if action == "update":
+                res = updater.apply()
+                if res.get("updated"):
+                    updater.restart_soon(1)
+                    res["restarting"] = True
+                return self._send(200, res)
             if action == "test_webhook":
                 ok = notify("SPX monitor: webhook test ✅")
                 return self._send(200 if ok else 502, {"ok": ok} if ok else {"error": "webhook delivery failed"})
@@ -369,8 +399,10 @@ def main():
         print("WARNING: listening on the network without SPX_ADMIN_TOKEN — dashboard is read-only for everyone.")
     if not a.no_scheduler:
         threading.Thread(target=scheduler, daemon=True).start()
+        if updater.install_kind() != "docker":
+            threading.Thread(target=auto_updater, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
-    print(f"SPX monitor running → http://{'127.0.0.1' if a.host in ('0.0.0.0', '::') else a.host}:{a.port}", flush=True)
+    print(f"SPX monitor v{updater.current_version()} running → http://{'127.0.0.1' if a.host in ('0.0.0.0', '::') else a.host}:{a.port}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

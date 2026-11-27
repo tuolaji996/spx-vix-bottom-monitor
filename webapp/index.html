@@ -75,6 +75,11 @@ input[type=checkbox]{width:auto}
 .hint{font-size:12px;color:var(--muted)}
 .zrow{row-gap:6px}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
+footer .copy{margin-top:8px;line-height:1.7}
+footer a{color:var(--accent)}
+.linkbtn{border:0;background:none;padding:0;color:var(--accent);font-size:12px;cursor:pointer;text-decoration:underline}
+.upd{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;border-color:var(--accent)}
+.upd[hidden]{display:none}
 @media (max-width:720px){.two,.hero{grid-template-columns:1fr}.lvtxt{font-size:20px}}
 </style>
 </head>
@@ -93,6 +98,8 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
     <button id="bSettings">⚙ <span data-i="settings">设置</span></button>
   </div>
 </header>
+
+<section class="panel upd" id="upd" hidden></section>
 
 <section class="panel hero" id="hero"><div><div class="lvnum">Loading…</div><div class="lvtxt">—</div></div></section>
 
@@ -130,7 +137,15 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
   <section class="panel"><h2 data-i="verify">数据核验</h2><div class="tw"><table class="ver" id="ver"></table></div><div id="errs" class="err"></div></section>
 </div>
 
-<footer data-i="disclaimer">规则引擎的结论只是条件式证据，不是投资建议；系统不会自动交易，所有决定由你自己做。数据来自 Yahoo Finance，可能延迟。</footer>
+<footer>
+  <div data-i="disclaimer">规则引擎的结论只是条件式证据，不是投资建议；系统不会自动交易，所有决定由你自己做。数据来自 Yahoo Finance，可能延迟。</div>
+  <div class="copy">
+    <span data-i="copyright">© 2026 TuoLaji（GitHub @tuolaji996）版权所有。</span><br>
+    <a href="https://github.com/tuolaji996/spx-vix-bottom-monitor" target="_blank" rel="noopener">GitHub</a>
+    · <span id="appVer"></span>
+    · <button type="button" class="linkbtn" id="bUpd" data-i="checkupd">检查更新</button> <span id="updMsg"></span>
+  </div>
+</footer>
 </div>
 
 <dialog id="dlg">
@@ -155,6 +170,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
       <div><label data-i="lang">AI 输出语言</label><select name="language"><option value="zh">中文</option><option value="en">English</option></select></div>
       <div><label>&nbsp;</label><label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" name="ai_on_alert"> <span data-i="aionalert">新告警时自动生成 AI 分析</span></label></div>
     </div>
+    <label id="autoRow" style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" name="auto_update"> <span data-i="autoupd">自动安装新版本（只从官方 GitHub 仓库下载）</span></label>
     <label data-i="webhook">告警推送 Webhook（Discord / Slack / Telegram Bot URL，可选）</label>
     <div style="display:flex;gap:6px"><input name="webhook_url" placeholder="https://discord.com/api/webhooks/…"><button type="button" id="bHook" data-i="test">测试</button></div>
     <label data-i="zoneset">观察区间（基准 2026-11-09，市场结构变了请更新）</label>
@@ -188,7 +204,9 @@ const T = {
       action:"动作",streak:"倒挂天数",session:"美股时段",updated:"更新",noai:"未配置 AI。点 ⚙ 设置，填入 Claude / OpenAI / Gemini 的 API Key，或本地 Ollama。",noev:"暂无新事件（没有新信号时系统保持安静）。",
       stale:"⚠ 价格区间可能已过时：SPX 已连续 {n} 个收盘低于失效线，或远离所有区间。请在设置里按最新结构更新。",cur:"当前",inval:"失效线",
       th:["指标","代码","报价时间 (ET)","最后 K 线","状态"],intraday:"盘中未确认",official:"收盘确认",lastres:"最近一次正式解除",ago:"个交易日前",days:"日",prov:"盘中已回落到 R ≤ 1（未经收盘确认）",
-      lastscan:"上次扫描",aiready:"已配置 AI，点「生成 AI 分析」开始。",upstream:"这是 AI 服务商（或中转站）自己返回的错误，不是本程序或 Key 格式的问题。请稍后重试、换个模型，或联系服务商。",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
+      lastscan:"上次扫描",copyright:"© 2026 TuoLaji（GitHub @tuolaji996）版权所有。SPX 底部检测与风险监控系统由 TuoLaji 原创设计与开发。",
+      ver:"版本",checkupd:"检查更新",uptodate:"已是最新版本",newver:"有新版本 {v} 可用（当前 {c}）",updnow:"立即更新",notes:"更新内容",updating:"正在下载更新并重启…",updone:"已更新到 {v}，正在刷新页面…",updfail:"更新失败",
+      dockerupd:"Docker 部署：重新 build 镜像并重启容器即可更新。",phpupd:"PHP 部署：下载新版本后覆盖上传 webapp/ 目录（data 目录和 config.php 保留）。",autoupd:"自动安装新版本（只从官方 GitHub 仓库下载）",aiready:"已配置 AI，点「生成 AI 分析」开始。",upstream:"这是 AI 服务商（或中转站）自己返回的错误，不是本程序或 Key 格式的问题。请稍后重试、换个模型，或联系服务商。",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
   en:{refresh:"Refresh",scan:"Scan now",settings:"Settings",market:"Market data",zones:"SPX observation zones (conditional, not guaranteed support)",pos:"Bottom-supporting signals",neg:"Risk signals",closes60:"(last 60 closes)",ai:"AI analysis",runai:"Run AI analysis",events:"Event log (deduplicated)",verify:"Data verification",
       disclaimer:"Rule-engine output is conditional evidence, not investment advice. Nothing trades automatically; every decision is yours. Yahoo Finance data may be delayed.",
       keynote:"Your API key is stored only in the data/ folder of the server you deployed, and is sent only to the AI provider you pick.",provider:"AI provider",model:"Model",lang:"AI output language",aionalert:"Run AI automatically on new alerts",webhook:"Alert webhook (Discord / Slack / Telegram bot URL, optional)",test:"Test",
@@ -196,7 +214,9 @@ const T = {
       action:"Action",streak:"Inversion days",session:"US session",updated:"Updated",noai:"No AI configured. Open ⚙ Settings and add a Claude / OpenAI / Gemini key, or a local Ollama endpoint.",noev:"No new events yet (the monitor stays silent without a new signal).",
       stale:"⚠ Zones may be outdated: SPX has closed below the invalidation line for {n} sessions, or is far from every zone. Update them in Settings.",cur:"Now",inval:"Invalidation",
       th:["Indicator","Symbol","Quote time (ET)","Last bar","Status"],intraday:"Intraday unconfirmed",official:"Official close",lastres:"Last official resolution",ago:"sessions ago",days:"d",prov:"Intraday back to R ≤ 1 (not confirmed by a close)",
-      lastscan:"Last scan",aiready:"AI is configured. Click “Run AI analysis” to start.",upstream:"This error came from the AI provider (or relay) itself, not from this app or your key format. Retry later, try another model, or contact the provider.",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
+      lastscan:"Last scan",copyright:"© 2026 TuoLaji (GitHub @tuolaji996). All rights reserved. SPX Bottom Detection & Risk Monitoring System is an original design and work by TuoLaji.",
+      ver:"Version",checkupd:"Check for updates",uptodate:"You're on the latest version",newver:"Version {v} is available (you have {c})",updnow:"Update now",notes:"What's new",updating:"Downloading the update and restarting…",updone:"Updated to {v}, reloading…",updfail:"Update failed",
+      dockerupd:"Docker: rebuild the image and restart the container to update.",phpupd:"PHP hosting: download the new version and re-upload the webapp/ folder (keep data/ and config.php).",autoupd:"Install new versions automatically (only from the official GitHub repository)",aiready:"AI is configured. Click “Run AI analysis” to start.",upstream:"This error came from the AI provider (or relay) itself, not from this app or your key format. Retry later, try another model, or contact the provider.",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
 };
 const t = k => (T[LANG] && T[LANG][k]) || T.zh[k] || k;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -355,6 +375,8 @@ function fillForm(){
   const f = $("#fSettings"), s = SETTINGS;
   for (const k of ["provider","api_key","model","base_url","language","webhook_url"]) f.elements[k].value = s[k] || "";
   f.elements.ai_on_alert.checked = !!s.ai_on_alert;
+  f.elements.auto_update.checked = s.auto_update !== false;
+  $("#autoRow").style.display = UPD && !UPD.can_apply ? "none" : "flex";
   for (const k of ["a_low","a_high","b_low","b_high","invalidation","reference_low","d_low","d_high"]) f.elements["z_"+k].value = s.zones[k];
   f.elements.admin.value = store.get("admin") || "";
   f.elements.model.placeholder = DEFAULTS[s.provider] || "";
@@ -368,7 +390,7 @@ $("#bSave").onclick = async ev => {
   store.set("admin", f.admin.value);
   const zones = {}; for (const k of ["a_low","a_high","b_low","b_high","invalidation","reference_low","d_low","d_high"]) zones[k] = f["z_"+k].value;
   const body = {provider:f.provider.value, model:f.model.value, base_url:f.base_url.value, language:f.language.value,
-    ai_on_alert:f.ai_on_alert.checked, webhook_url:f.webhook_url.value, api_key:f.api_key.value, zones};
+    ai_on_alert:f.ai_on_alert.checked, auto_update:f.auto_update.checked, webhook_url:f.webhook_url.value, api_key:f.api_key.value, zones};
   try { await api("settings", body); $("#dlg").close(); await loadSettings(); loadStatus(); }
   catch(e){ $("#sErr").textContent = e.message; }
 };
@@ -387,13 +409,50 @@ $("#bAI").onclick = async () => {
   try { renderAI(await api("ai", {})); } catch(e){ $("#aiOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   finally { b.disabled = false; }
 };
-$("#bLang").onclick = () => { LANG = LANG === "zh" ? "en" : "zh"; store.set("lang", LANG); applyI18n(); if (SNAP){ loadStatus(); loadEvents(); } };
+$("#bLang").onclick = () => { LANG = LANG === "zh" ? "en" : "zh"; store.set("lang", LANG); applyI18n(); renderUpdate(); if (SNAP){ loadStatus(); loadEvents(); } };
 $("#bTheme").onclick = () => { const r = document.documentElement, cur = r.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   r.dataset.theme = cur === "dark" ? "light" : "dark"; store.set("theme", r.dataset.theme); };
 if (store.get("theme")) document.documentElement.dataset.theme = store.get("theme");
 
-applyI18n(); loadStatus(); loadEvents(); loadSettings().catch(()=>loadAI());
+// ---------------------------------------------------------------- updates
+let UPD = null, UPDMSG = null;   // UPDMSG: () => text, re-evaluated on language switch
+function renderUpdate(msg){
+  const box = $("#upd");
+  $("#appVer").textContent = UPD ? `${t("ver")} ${UPD.current}` : "";
+  if (msg !== undefined) UPDMSG = msg;
+  $("#updMsg").textContent = UPDMSG ? UPDMSG() : "";
+  if (!UPD || !UPD.available){ box.hidden = true; return; }
+  const L = UPD.latest, how = UPD.can_apply ? `<button class="primary" id="bDoUpd">${t("updnow")}</button>`
+    : `<span class="hint">${t(UPD.kind === "docker" ? "dockerupd" : "phpupd")}</span>`;
+  box.hidden = false;
+  box.innerHTML = `<div><b>${esc(t("newver").replace("{v}", L.tag).replace("{c}", "v" + UPD.current))}</b>
+      ${L.url ? ` · <a href="${esc(L.url)}" target="_blank" rel="noopener">${t("notes")}</a>` : ""}</div><div class="btns">${how}</div>`;
+  const b = $("#bDoUpd"); if (b) b.onclick = doUpdate;
+}
+async function loadVersion(refresh){
+  try { UPD = await api(refresh ? "version&refresh=1" : "version");
+        const err = UPD.error;
+        renderUpdate(refresh ? (err ? () => `${t("updfail")}: ${err}` : (UPD.available ? null : () => t("uptodate"))) : undefined); }
+  catch(e){ if (refresh) renderUpdate(() => `${t("updfail")}: ${e.message}`); }
+}
+async function doUpdate(){
+  const b = $("#bDoUpd"); if (b) b.disabled = true;
+  $("#upd").innerHTML = `<div>${t("updating")}</div>`;
+  try {
+    const r = await api("update", {});
+    if (!r.updated){ await loadVersion(true); return; }
+    for (let i = 0; i < 60; i++){            // wait for the restarted server
+      await new Promise(res => setTimeout(res, 2000));
+      try { const h = await api("health"); if (h.version === r.to){ $("#upd").innerHTML = `<div>${esc(t("updone").replace("{v}", "v" + r.to))}</div>`; setTimeout(() => location.reload(), 800); return; } } catch(e){}
+    }
+    location.reload();
+  } catch(e){ $("#upd").innerHTML = `<div class="err">${esc(t("updfail"))}: ${esc(e.message)}</div>`; }
+}
+$("#bUpd").onclick = () => loadVersion(true);
+
+applyI18n(); loadStatus(); loadEvents(); loadSettings().catch(()=>loadAI()); loadVersion(false);
 setInterval(() => { if (!document.hidden){ loadStatus(); loadEvents(); } }, 60000);
+setInterval(() => { if (!document.hidden) loadVersion(false); }, 3600000);
 </script>
 </body>
 </html>

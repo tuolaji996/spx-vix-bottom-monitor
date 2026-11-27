@@ -21,6 +21,44 @@ function spx_data_dir(): string {
 // Data files are stored as <name>.php starting with an exit guard, so even a web server
 // that ignores .htaccess (nginx, php -S) never serves API keys or alert history.
 const SPX_GUARD = "<?php exit; ?>\n";
+const SPX_REPO = 'tuolaji996/spx-vix-bottom-monitor';
+
+function spx_version(): string {
+    $v = @file_get_contents(__DIR__ . '/VERSION');
+    return $v === false ? '0.0.0' : trim($v);
+}
+
+function spx_vtuple(string $v): array {
+    $p = array_map(fn($x) => (int)preg_replace('/\D/', '', $x) ?: 0, explode('.', ltrim(trim($v), 'vV')));
+    return array_slice(array_pad($p, 3, 0), 0, 3);
+}
+
+/** Check-only on PHP hosting: shows a banner + download link. Cached 6 h (60 s with refresh). */
+function spx_check_update(bool $force): array {
+    $cache = spx_load('update_cache.json', []);
+    $ttl = $force ? 60 : 6 * 3600;
+    if (!isset($cache['at']) || time() - $cache['at'] >= $ttl) {
+        $info = ['error' => null, 'latest' => $cache['info']['latest'] ?? null];
+        $ch = curl_init('https://api.github.com/repos/' . SPX_REPO . '/releases/latest');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+            CURLOPT_HTTPHEADER => ['User-Agent: spx-bottom-monitor-updater', 'Accept: application/vnd.github+json']]);
+        $out = curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $j = ($out !== false && $code === 200) ? json_decode($out, true) : null;
+        if (is_array($j) && isset($j['tag_name'])) {
+            $info['latest'] = ['tag' => $j['tag_name'], 'name' => $j['name'] ?: $j['tag_name'], 'url' => $j['html_url'] ?? null,
+                'published_at' => $j['published_at'] ?? null, 'notes' => function_exists('mb_substr') ? mb_substr((string)($j['body'] ?? ''), 0, 3000) : (string)($j['body'] ?? '')];
+        } else {
+            $info['error'] = 'update check failed: HTTP ' . $code;
+        }
+        $info['checked_at'] = date('c');
+        $cache = ['at' => time(), 'info' => $info];
+        spx_save('update_cache.json', $cache);
+    }
+    $info = $cache['info']; $cur = spx_version(); $latest = $info['latest'] ?? null;
+    return $info + ['current' => $cur, 'kind' => 'php', 'repo' => 'https://github.com/' . SPX_REPO,
+        'available' => $latest && spx_vtuple($latest['tag']) > spx_vtuple($cur), 'can_apply' => false];
+}
+
 function spx_load(string $name, $default) {
     $f = spx_data_dir() . "/$name.php";
     if (!is_file($f)) return $default;
@@ -43,7 +81,7 @@ function spx_with_lock(callable $fn) {
 }
 function spx_settings(): array {
     $s = array_merge(['provider' => '', 'api_key' => '', 'model' => '', 'base_url' => '', 'language' => 'zh',
-        'ai_on_alert' => false, 'webhook_url' => '', 'zones' => SPX_DEFAULT_ZONES], spx_load('settings.json', []));
+        'ai_on_alert' => false, 'webhook_url' => '', 'auto_update' => true, 'zones' => SPX_DEFAULT_ZONES], spx_load('settings.json', []));
     $s['zones'] = array_merge(SPX_DEFAULT_ZONES, $s['zones'] ?? []);
     return $s;
 }
@@ -153,12 +191,13 @@ try {
         switch ($action) {
             case 'status':
                 $st = spx_load('state.json', []);
-                spx_out(200, ['snapshot' => spx_snapshot(), 'last_scan' => $st['last_scan'] ?? null, 'backend' => 'php',
+                spx_out(200, ['snapshot' => spx_snapshot(), 'last_scan' => $st['last_scan'] ?? null, 'backend' => 'php', 'version' => spx_version(),
                     'admin_required' => $adminToken !== '' || !$local, 'pending_alerts' => count($st['pending'] ?? [])]);
             case 'events': spx_out(200, ['events' => array_reverse(spx_load('state.json', [])['events'] ?? [])]);
             case 'settings': spx_out(200, ['settings' => spx_public_settings(), 'default_models' => SPX_DEFAULT_MODELS]);
             case 'ai_log': spx_out(200, ['log' => array_reverse(spx_load('ai_log.json', []))]);
-            case 'health': spx_out(200, ['ok' => true]);
+            case 'health': spx_out(200, ['ok' => true, 'version' => spx_version()]);
+            case 'version': spx_out(200, spx_check_update(($_GET['refresh'] ?? '') === '1'));
         }
         spx_out(404, ['error' => 'unknown action']);
     }
@@ -187,7 +226,7 @@ try {
                 $newKey = isset($body['api_key']) && is_string($body['api_key']) ? $body['api_key'] : null;
                 if ($newKey !== null && !str_starts_with($newKey, '•')) $cur['api_key'] = trim($newKey);
                 elseif ([$cur['provider'], $cur['base_url']] !== $oldTarget) $cur['api_key'] = '';   // never reuse a key for another endpoint
-                if (array_key_exists('ai_on_alert', $body)) $cur['ai_on_alert'] = (bool)$body['ai_on_alert'];
+                foreach (['ai_on_alert', 'auto_update'] as $flag) if (array_key_exists($flag, $body)) $cur[$flag] = (bool)$body[$flag];
                 if (isset($body['zones']) && is_array($body['zones'])) {
                     foreach ($body['zones'] as $k => $v) {
                         if ($k === 'reference_date' && is_string($v)) $cur['zones'][$k] = substr($v, 0, 10);
