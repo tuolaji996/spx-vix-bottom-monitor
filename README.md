@@ -14,7 +14,7 @@ A small web app that shows the **current Level (1/2/3) and action** live, comput
 curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
 ```
 
-Then open <http://127.0.0.1:8787>. Run the same command again to update. Requires Python 3.10+.
+Then open <http://127.0.0.1:8787>. Run the same command again to update. Works on stock macOS too: if Python 3.10+ is missing, the installer uses [uv](https://docs.astral.sh/uv/) to set up a private Python 3.12.
 
 Run the engine tests with `python3 tests/test_engine.py`, which also checks Python/PHP parity when `php` is installed.
 
@@ -150,7 +150,7 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
 ```
 
-然后打开 <http://127.0.0.1:8787>。再运行一次同一条命令就是更新。需要 Python 3.10+。
+然后打开 <http://127.0.0.1:8787>。再运行一次同一条命令就是更新。macOS 自带环境也能用：没有 Python 3.10+ 时，安装脚本会用 [uv](https://docs.astral.sh/uv/) 自动装一个独立的 Python 3.12。
 
 **Docker：**
 
