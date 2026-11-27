@@ -1,0 +1,12 @@
+{
+    "name": "spx-vix-bottom-monitor/webapp",
+    "description": "PHP deployment of the SPX bottom monitor (only needed for the Claude provider)",
+    "require": {
+        "php": ">=8.1",
+        "anthropic-ai/sdk": "^1.14",
+        "guzzlehttp/guzzle": "^8.6"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

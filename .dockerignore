@@ -1,0 +1,9 @@
+.git
+.claude
+.venv
+data
+webapp/data
+webapp/vendor
+webapp/config.php
+**/__pycache__
+tests
