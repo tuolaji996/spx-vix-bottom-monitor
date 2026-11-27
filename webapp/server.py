@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import math
 import os
 import sys
 import threading
@@ -37,8 +38,21 @@ DEFAULT_SETTINGS = {
     "ai_on_alert": False, "webhook_url": "", "zones": dict(engine.DEFAULT_ZONES),
 }
 _cache = {"at": 0.0, "snap": None}
-ADMIN_TOKEN = os.environ.get("SPX_ADMIN_TOKEN", "")
+PLACEHOLDER_TOKENS = {"change-me", "change-me-to-a-long-random-string", "changeme", "password"}
+ADMIN_TOKEN = os.environ.get("SPX_ADMIN_TOKEN", "").strip()
+if ADMIN_TOKEN.lower() in PLACEHOLDER_TOKENS:
+    print("WARNING: SPX_ADMIN_TOKEN is a placeholder value — ignored (dashboard is read-only until you set a real one).")
+    ADMIN_TOKEN = ""
+    TOKEN_PLACEHOLDER = True
+else:
+    TOKEN_PLACEHOLDER = False
 LOCAL_ONLY = True
+PORT = 8787
+LANGS = ("zh", "en")
+
+
+def http_url(u: str) -> bool:
+    return u == "" or u.startswith(("http://", "https://"))
 
 
 # ------------------------------------------------------------------ storage
@@ -56,6 +70,7 @@ def load(name, default):
 
 
 def save(name, obj):
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
     tmp = _path(name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
@@ -97,6 +112,7 @@ def alert_text(snap, events, lang="zh"):
     if not snap.get("ok"):
         return "SPX monitor: data unavailable — " + "; ".join(snap.get("errors", []))
     ts, spx = snap["term_structure"], snap["spx"]
+    lang = lang if lang in LANGS else "zh"
     f = lambda x, n=2: "—" if x is None else f"{x:,.{n}f}"  # noqa: E731
     lines = [
         f"【{snap['level_text'][lang]}】",
@@ -114,16 +130,22 @@ def alert_text(snap, events, lang="zh"):
     return "\n".join(lines)
 
 
-def notify(text):
+def notify(text) -> bool:
+    """Send to the webhook. True when delivered or when no webhook is configured."""
     url = settings().get("webhook_url")
     if not url:
-        return
+        return True
+    if not http_url(url):
+        print("webhook skipped: only http(s) URLs are allowed", file=sys.stderr)
+        return False
     body = json.dumps({"text": text, "content": text[:1900]}).encode()
     req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=15).read()
+        return True
     except Exception as e:
         print("webhook failed:", e, file=sys.stderr)
+        return False
 
 
 def run_ai(snap, events):
@@ -145,27 +167,37 @@ def scan(reason="manual"):
     """Scheduled/manual scan: compute, detect new events, dedupe, notify."""
     snap = snapshot(force=True)
     with LOCK:
-        state = load("state.json", {"last": None, "sent": [], "events": []})
+        state = load("state.json", {})
+        if not isinstance(state, dict):
+            state = {}
+        for k, v in (("last", None), ("sent", []), ("events", []), ("pending", [])):
+            state.setdefault(k, v)
         new = [e for e in engine.detect_events(state.get("last"), snap) if e["key"] not in state["sent"]]
         if snap.get("ok"):
-            state["last"] = {k: snap[k] for k in ("ok", "level", "term_structure", "generated_at", "confirmation")}
+            state["last"] = {k: snap[k] for k in ("ok", "level", "action", "term_structure", "generated_at", "confirmation")}
         state["sent"] = (state["sent"] + [e["key"] for e in new])[-500:]
         for e in new:
             e["level"] = snap.get("level")
             e["reason"] = reason
         state["events"] = (state["events"] + new)[-200:]
         state["last_scan"] = {"at": snap["generated_at"], "reason": reason, "new_events": len(new)}
+        to_send = (state["pending"] + new)[-50:]   # undelivered alerts are retried on the next scan
         save("state.json", state)
     result = {"snapshot": snap, "new_events": new}
-    if new:
+    if to_send:
         cfg = settings()
-        text = alert_text(snap, new, cfg.get("language", "zh"))
-        if cfg.get("ai_on_alert") and cfg.get("provider"):
+        text = alert_text(snap, to_send, cfg.get("language", "zh"))
+        if new and cfg.get("ai_on_alert") and cfg.get("provider"):
             entry = run_ai(snap, state["events"])
             result["ai"] = entry
             if entry.get("text"):
                 text += "\n\n" + entry["text"]
-        notify(text)
+        delivered = notify(text)
+        with LOCK:
+            st = load("state.json", {})
+            st["pending"] = [] if delivered else to_send
+            save("state.json", st)
+        result["delivered"] = delivered
     return result
 
 
@@ -178,9 +210,10 @@ def scheduler():
             if engine.is_trading_day(now.date()) and now.minute < 5 and 10 <= now.hour <= 17:
                 slot = now.strftime("%Y-%m-%d %H")
                 if slot not in done:
-                    done.add(slot)
-                    scan("scheduled-close" if now.hour == 17 else "scheduled")
-                    print(f"[{now:%H:%M}] scheduled scan done", flush=True)
+                    res = scan("scheduled-close" if now.hour == 17 else "scheduled")
+                    if res["snapshot"].get("ok"):   # data failure → retried every 20 s inside the 5-min window
+                        done.add(slot)
+                    print(f"[{now:%H:%M}] scheduled scan: ok={res['snapshot'].get('ok')}", flush=True)
         except Exception:
             traceback.print_exc()
         time.sleep(20)
@@ -210,10 +243,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-Requested-With") != "spx-monitor":
             return False, "missing X-Requested-With header"
         if ADMIN_TOKEN:
-            if not hmac.compare_digest(self.headers.get("X-Admin-Token", ""), ADMIN_TOKEN):
+            if not hmac.compare_digest(self.headers.get("X-Admin-Token", "").encode(), ADMIN_TOKEN.encode()):
                 return False, "admin token required"
-        elif not LOCAL_ONLY:
+            return True, ""
+        if not LOCAL_ONLY:
             return False, "server is exposed on the network: set SPX_ADMIN_TOKEN to enable changes"
+        # No token: only a genuine local browser may change things. Requests relayed by a reverse
+        # proxy / tunnel, or arriving under a foreign Host name (DNS rebinding), are refused.
+        if any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "X-Real-IP")):
+            return False, "request came through a proxy/tunnel: set SPX_ADMIN_TOKEN to enable changes"
+        host = (self.headers.get("Host") or "").lower()
+        if host not in {f"127.0.0.1:{PORT}", f"localhost:{PORT}", f"[::1]:{PORT}"}:
+            return False, "unexpected Host header: open the dashboard via http://127.0.0.1 or set SPX_ADMIN_TOKEN"
         return True, ""
 
     def do_GET(self):
@@ -229,7 +270,8 @@ class Handler(BaseHTTPRequestHandler):
                 snap = snapshot()
                 state = load("state.json", {})
                 return self._send(200, {"snapshot": snap, "last_scan": state.get("last_scan"),
-                                        "backend": "python", "admin_required": bool(ADMIN_TOKEN) or not LOCAL_ONLY})
+                                        "backend": "python", "admin_required": bool(ADMIN_TOKEN) or not LOCAL_ONLY,
+                                        "pending_alerts": len(state.get("pending") or [])})
             if action == "events":
                 return self._send(200, {"events": load("state.json", {}).get("events", [])[::-1]})
             if action == "settings":
@@ -251,9 +293,12 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             return self._send(401, {"error": why})
         action = parse_qs(u.query).get("action", [""])[0]
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 1_000_000:
-            return self._send(413, {"error": "too large"})
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._send(400, {"error": "bad Content-Length"})
+        if n < 0 or n > 1_000_000:
+            return self._send(413, {"error": "bad size"})
         try:
             body = json.loads(self.rfile.read(n) or b"{}")
         except json.JSONDecodeError:
@@ -262,20 +307,33 @@ class Handler(BaseHTTPRequestHandler):
             if action == "settings":
                 with LOCK:
                     cur = settings()
+                    old_target = (cur.get("provider"), cur.get("base_url"))
                     for k in ("provider", "model", "base_url", "language", "webhook_url"):
                         if k in body and isinstance(body[k], str) and body[k] != "(set)":
                             cur[k] = body[k].strip()
-                    if "api_key" in body and isinstance(body["api_key"], str) and not body["api_key"].startswith("•"):
-                        cur["api_key"] = body["api_key"].strip()
+                    if cur["provider"] not in ("", *ai.DEFAULT_MODELS):
+                        return self._send(400, {"error": "unknown provider"})
+                    if cur["language"] not in LANGS:
+                        cur["language"] = "zh"
+                    if not http_url(cur["base_url"]) or not http_url(cur["webhook_url"]):
+                        return self._send(400, {"error": "Base URL / webhook must start with http:// or https://"})
+                    new_key = body.get("api_key") if isinstance(body.get("api_key"), str) else None
+                    if new_key is not None and not new_key.startswith("•"):
+                        cur["api_key"] = new_key.strip()
+                    elif (cur["provider"], cur["base_url"]) != old_target:
+                        # never send a stored key to a different provider/endpoint than it was entered for
+                        cur["api_key"] = ""
                     if "ai_on_alert" in body:
                         cur["ai_on_alert"] = bool(body["ai_on_alert"])
                     if isinstance(body.get("zones"), dict):
                         for k, v in body["zones"].items():
                             if k in engine.DEFAULT_ZONES and k != "reference_date":
                                 try:
-                                    cur["zones"][k] = float(v)
+                                    fv = float(v)
                                 except (TypeError, ValueError):
-                                    pass
+                                    continue
+                                if math.isfinite(fv) and fv > 0:
+                                    cur["zones"][k] = fv
                             elif k == "reference_date" and isinstance(v, str):
                                 cur["zones"][k] = v[:10]
                     save("settings.json", cur)
@@ -287,8 +345,8 @@ class Handler(BaseHTTPRequestHandler):
                 snap = snapshot()
                 return self._send(200, run_ai(snap, load("state.json", {}).get("events", [])))
             if action == "test_webhook":
-                notify("SPX monitor: webhook test ✅")
-                return self._send(200, {"ok": True})
+                ok = notify("SPX monitor: webhook test ✅")
+                return self._send(200 if ok else 502, {"ok": ok} if ok else {"error": "webhook delivery failed"})
         except Exception as e:
             traceback.print_exc()
             return self._send(500, {"error": str(e)})
@@ -296,13 +354,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global LOCAL_ONLY
+    global LOCAL_ONLY, PORT
     ap = argparse.ArgumentParser(description="SPX bottom monitor dashboard")
     ap.add_argument("--host", default=os.environ.get("SPX_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("SPX_PORT", "8787")))
     ap.add_argument("--no-scheduler", action="store_true")
     a = ap.parse_args()
     LOCAL_ONLY = a.host in ("127.0.0.1", "localhost", "::1")
+    PORT = a.port
     if not LOCAL_ONLY and not ADMIN_TOKEN:
         print("WARNING: listening on the network without SPX_ADMIN_TOKEN — dashboard is read-only for everyone.")
     if not a.no_scheduler:

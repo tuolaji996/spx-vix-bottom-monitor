@@ -107,45 +107,70 @@ function spx_fetch_all(): array {
 
 function spx_pct(?float $a, ?float $b): ?float { return ($a === null || !$b) ? null : ($a / $b - 1) * 100; }
 function spx_r(?float $x, int $n = 4): ?float { return $x === null ? null : round($x, $n); }
+function spx_ymd_trading(string $ymd): bool { return spx_is_trading_day(new DateTimeImmutable($ymd, spx_tz())); }
+
+// Same as engine.py normalize(): trading-day bars, live quote folded into its session,
+// finality from session date + close time.
+function spx_normalize(array $s, DateTimeImmutable $now): array {
+    $bars = array_values(array_filter($s['bars'], fn($b) => spx_ymd_trading($b['date'])));
+    $price = $s['price'] ?? null; $qt = $s['quote_time'] ?? null;
+    if ($price !== null && $qt) {
+        $qd = substr($qt, 0, 10);
+        if (spx_ymd_trading($qd) && $qd <= $now->format('Y-m-d')) {
+            $n = count($bars);
+            if ($n && $bars[$n - 1]['date'] === $qd) {
+                $bars[$n - 1]['close'] = $price;
+                $bars[$n - 1]['low'] = min($bars[$n - 1]['low'], $price);
+            } elseif (!$n || $qd > $bars[$n - 1]['date']) {
+                $bars[] = ['date' => $qd, 'close' => $price, 'low' => $price];
+            }
+        }
+    }
+    if (!$bars) return ['bars' => [], 'done' => []];
+    $last = end($bars);
+    $final = spx_bar_is_final($last['date'], $now);
+    $done = $final ? $bars : array_slice($bars, 0, -1);
+    $nd = count($done);
+    $prev = $final ? ($nd >= 2 ? $done[$nd - 2]['close'] : null) : ($nd ? $done[$nd - 1]['close'] : null);
+    return ['symbol' => $s['symbol'], 'bars' => $bars, 'done' => $done, 'final' => $final,
+        'latest' => $last['close'], 'prev_close' => $prev, 'chg_pct' => spx_pct($last['close'], $prev),
+        'quote_time' => $qt, 'last_bar_date' => $last['date'],
+        'status' => $final ? 'official_close' : 'intraday_unconfirmed', 'closes' => array_column($done, 'close')];
+}
 
 function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeImmutable $now = null): array {
     $now ??= spx_now();
     $z = array_merge(SPX_DEFAULT_ZONES, $zones);
+    $ind = [];
+    foreach (SPX_SYMBOLS as $k => $_) $ind[$k] = !empty($data[$k]) ? spx_normalize($data[$k], $now) : null;
     $missing = [];
-    foreach ($data as $k => $v) if (!$v || !$v['bars']) $missing[] = $k;
+    foreach ($ind as $k => $v) if (!$v || !$v['bars']) $missing[] = $k;
     $snap = ['generated_at' => $now->format('Y-m-d\TH:i:sP'), 'session' => spx_session($now), 'errors' => $errors,
-             'missing' => $missing, 'zones' => $z, 'sources' => spx_sources()];
+             'warnings' => [], 'missing' => $missing, 'zones' => $z, 'sources' => spx_sources()];
     if (array_intersect(['spx', 'vix', 'vix3m'], $missing)) {
         return $snap + ['level' => null, 'action' => null, 'ok' => false,
             'summary' => '核心数据缺失，无法评级（不会猜测缺失数据）。 / Core data missing; no rating issued.'];
     }
-
-    $ind = [];
-    foreach (SPX_SYMBOLS as $k => $_) {
-        $s = $data[$k] ?? null;
-        if (!$s || !$s['bars']) { $ind[$k] = null; continue; }
-        $done = array_values(array_filter($s['bars'], fn($b) => spx_bar_is_final($b['date'], $now)));
-        $latest = $s['price'] ?? end($s['bars'])['close'];
-        $final = count($done) === count($s['bars']);
-        $n = count($done);
-        $prev = (!$final && $n >= 1) ? $done[$n - 1]['close'] : ($n >= 2 ? $done[$n - 2]['close'] : null);
-        $ind[$k] = ['symbol' => $s['symbol'], 'latest' => $latest, 'prev_close' => $prev, 'chg_pct' => spx_pct($latest, $prev),
-            'quote_time' => $s['quote_time'], 'last_bar_date' => end($s['bars'])['date'],
-            'status' => $final ? 'official_close' : 'intraday_unconfirmed', 'done' => $done,
-            'closes' => array_column($done, 'close')];
-    }
     ['spx' => $spx, 'vix' => $vix, 'vix3m' => $vix3m, 'vvix' => $vvix, 'dxy' => $dxy] = $ind;
 
-    // term structure
-    $v3 = array_column($vix3m['done'], 'close', 'date');
-    $rh = [];
-    foreach ($vix['done'] as $b) if (!empty($v3[$b['date']])) $rh[] = [$b['date'], $b['close'] / $v3[$b['date']]];
-    $rNow = ($vix['latest'] && $vix3m['latest']) ? $vix['latest'] / $vix3m['latest'] : null;
-    $spreadNow = $rNow !== null ? $vix['latest'] - $vix3m['latest'] : null;
+    // term structure: only divide values from the same session
+    $vmap = array_column($vix['bars'], 'close', 'date');
+    $v3map = array_column($vix3m['bars'], 'close', 'date');
+    $common = array_intersect(array_keys($vmap), array_keys($v3map));
+    sort($common);
+    $rAll = [];
+    foreach ($common as $d) if ($v3map[$d]) $rAll[] = [$d, $vmap[$d] / $v3map[$d]];
+    if (!$rAll) return $snap + ['level' => null, 'action' => null, 'ok' => false, 'summary' => 'VIX/VIX3M 没有共同交易日数据 / no aligned VIX/VIX3M data'];
+    [$rDate, $rNow] = end($rAll);
+    $rFinal = spx_bar_is_final($rDate, $now);
+    $spreadNow = $vmap[$rDate] - $v3map[$rDate];
+    $rh = array_values(array_filter($rAll, fn($x) => spx_bar_is_final($x[0], $now)));
+    $prior = array_values(array_filter($rh, fn($x) => $x[0] < $rDate));
+    $rPrev = $prior ? end($prior)[1] : null;
+    $synced = $vix['last_bar_date'] === $rDate && $vix3m['last_bar_date'] === $rDate;
+    if (!$synced) $snap['warnings'][] = "VIX ({$vix['last_bar_date']}) 与 VIX3M ({$vix3m['last_bar_date']}) 最新报价不属于同一交易时段，R 使用共同时段 {$rDate} 的数值。"
+        . " / VIX and VIX3M quotes are from different sessions; R uses the last common session {$rDate}.";
     $nr = count($rh);
-    $rPrev = $nr ? $rh[$nr - 1][1] : null;
-    $liveFinal = $vix['status'] === 'official_close' && $vix3m['status'] === 'official_close';
-    if ($liveFinal && $nr >= 2) $rPrev = $rh[$nr - 2][1];
     $streak = 0;
     for ($i = $nr - 1; $i >= 0 && $rh[$i][1] > 1; $i--) $streak++;
     $lastRes = null;
@@ -156,47 +181,45 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
             break;
         }
     }
-    $state = $rNow === null ? 'unknown' : ($rNow > 1 ? 'inverted' : ($rNow == 1 ? 'flat' : 'normal'));
-    $prov = !$liveFinal && $rNow !== null && $rNow <= 1 && $rPrev !== null && $rPrev > 1;
+    $state = $rNow > 1 ? 'inverted' : ($rNow == 1 ? 'flat' : 'normal');
+    $tsNormal = $state !== 'inverted';
+    $prov = !$rFinal && $rNow <= 1 && $streak > 0;
     $durNote = $streak === 0 ? '无倒挂 / no active inversion'
         : ($streak <= 3 ? '1–3 日：快速解除要警惕二次探底 / rapid; watch for a secondary bottom'
         : ($streak <= 10 ? '4–10 日：优先检测窗口 / priority window' : '>10 日：持续性压力 / persistent stress'));
+    $beforeLatest = fn($ser) => $ser['final'] ? array_slice($ser['closes'], 0, -1) : $ser['closes'];
 
-    // VVIX
     $vv = null;
-    if ($vvix) {
-        $c = $vvix['closes'];
-        $base = $vvix['status'] === 'official_close' ? array_slice($c, 0, -1) : $c;
-        $ref3 = count($base) >= 3 ? $base[count($base) - 3] : null;
-        $w = array_slice($c, -120); sort($w);
+    if ($vvix && $vvix['bars']) {
+        $base = $beforeLatest($vvix); $nb = count($base);
+        $w = array_slice($vvix['closes'], -120); sort($w);
         $p75 = $w ? $w[(int)(count($w) * 0.75)] : null;
         $vv = ['latest' => $vvix['latest'], 'prev_close' => $vvix['prev_close'], 'chg_pct' => $vvix['chg_pct'],
-               'trend3_pct' => spx_pct($vvix['latest'], $ref3), 'p75_120d' => $p75, 'elevated' => $p75 ? $vvix['latest'] > $p75 : null];
+               'trend3_pct' => $nb >= 3 ? spx_pct($vvix['latest'], $base[$nb - 3]) : null,
+               'p75_120d' => $p75, 'elevated' => $p75 ? $vvix['latest'] > $p75 : null];
     }
-    // DXY
     $dx = null;
-    if ($dxy) {
-        $c = $dxy['closes'];
-        $base = $dxy['status'] === 'official_close' ? array_slice($c, 0, -1) : $c;
-        $nb = count($base);
+    if ($dxy && $dxy['bars']) {
+        $base = $beforeLatest($dxy); $nb = count($base);
         $dx = ['latest' => $dxy['latest'], 'prev_close' => $dxy['prev_close'], 'chg_pct' => $dxy['chg_pct'],
                'trend3_pct' => $nb >= 3 ? spx_pct($dxy['latest'], $base[$nb - 3]) : null,
                'trend5_pct' => $nb >= 5 ? spx_pct($dxy['latest'], $base[$nb - 5]) : null];
     }
 
     // SPX structure
-    $sd = $spx['done'];
-    $hist = $spx['status'] === 'official_close' ? array_slice($sd, 0, -1) : $sd;
+    $sb = $spx['bars']; $ns = count($sb);
+    $hist = array_slice($sb, 0, -1);
+    $p = $spx['latest'];
     $prior20 = array_slice($hist, -20);
     $low20 = $prior20 ? min(array_column($prior20, 'low')) : null;
-    $p = $spx['latest'];
     $newLow = $low20 !== null && $p < $low20;
-    $last3 = array_column(array_slice($sd, -3), 'low');
-    $ns = count($sd); $st = max(0, $ns - 13);           // same as Python sd[-13:-3]
-    $prior10 = array_slice($sd, $st, max(0, $ns - 3 - $st));
-    $recentNewLow = $prior10 && min(array_merge($last3, [$p])) < min(array_column($prior10, 'low'));
+    $last3 = array_column(array_slice($sb, -3), 'low');
+    $st = max(0, $ns - 13);                              // same as Python sb[-13:-3]
+    $prior10 = array_slice($sb, $st, max(0, $ns - 3 - $st));
+    $recentNewLow = $prior10 && min($last3) < min(array_column($prior10, 'low'));
     $stabilized = !$recentNewLow && $spx['prev_close'] !== null && $p >= $spx['prev_close'];
     $below = 0;
+    $sd = $spx['done'];
     for ($i = count($sd) - 1; $i >= 0 && $sd[$i]['close'] < $z['invalidation']; $i--) $below++;
     if ($p < $z['invalidation']) $zone = 'C';
     elseif ($p >= $z['b_low'] && $p <= $z['b_high']) $zone = 'B';
@@ -209,19 +232,18 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
     $sig = fn($key, $on, $zh, $en) => ['key' => $key, 'on' => (bool)$on, 'zh' => $zh, 'en' => $en];
     $recentRes = $lastRes !== null && $lastRes['sessions_ago'] <= 5;
     $prioRes = $recentRes && $lastRes['inversion_days'] >= 4 && $lastRes['inversion_days'] <= 10;
-    $rJump = $rNow !== null && $rPrev !== null && ($rNow - $rPrev) >= 0.02;
+    $rJump = $rPrev !== null && ($rNow - $rPrev) >= 0.02;
     $vvFall = $vv && ($vv['chg_pct'] ?? 0) < 0 && ($vv['trend3_pct'] ?? 0) < 0;
     $vvRise = $vv && ($vv['chg_pct'] ?? 0) > 0;
-    $vvSpike = $vv && ($vv['chg_pct'] ?? 0) >= 10 && $rNow !== null && $rNow >= 0.95;
+    $vvSpike = $vv && ($vv['chg_pct'] ?? 0) >= 10 && $rNow >= 0.95;
     $dxWeak = $dx && ($dx['chg_pct'] ?? 0) < 0 && ($dx['trend3_pct'] ?? 0) < 0;
     $dxStrong = $dx && ($dx['chg_pct'] ?? 0) > 0 && ($dx['trend3_pct'] ?? 0) > 0;
-    $tsNormal = in_array($state, ['normal', 'flat'], true);
     $inv = number_format((float)$z['invalidation']);
 
     $positives = [
         $sig('ts_normal', $tsNormal, '期限结构正常 (R ≤ 1)' . ($prov ? '（盘中，未经收盘确认）' : ''),
             'Term structure normal (R ≤ 1)' . ($prov ? ' (intraday, unconfirmed)' : '')),
-        $sig('resolved', $recentRes && !$prov, '近 5 日收盘正式解除倒挂' . ($prioRes ? '（4–10 日优先窗口）' : ''),
+        $sig('resolved', $recentRes, '近 5 日收盘正式解除倒挂' . ($prioRes ? '（4–10 日优先窗口）' : ''),
             'Inversion officially resolved at a close in last 5 sessions' . ($prioRes ? ' (4–10 day window)' : '')),
         $sig('vvix_fall', $vvFall, 'VVIX 当日与 3 日趋势均回落', 'VVIX falling (1-day and 3-day)'),
         $sig('spx_stable', $stabilized, 'SPX 企稳（3 日内无 10 日新低且不低于前收）', 'SPX stabilizing (no 10-day low in 3 sessions, ≥ prev close)'),
@@ -240,21 +262,22 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
 
     $invalid = $p < $z['invalidation'] || ($newLow && ($vvRise || ($state === 'inverted' && $rJump)));
     if ($invalid) { $level = 1; $action = 'suspend'; }
-    elseif ($tsNormal && $vvFall && $stabilized && !$newLow && $lastRes !== null && $lastRes['sessions_ago'] <= 10) {
+    elseif ($tsNormal && $streak === 0 && !$prov && $vvFall && $stabilized && !$newLow && $lastRes !== null && $lastRes['sessions_ago'] <= 10) {
         $level = 3; $action = in_array($zone, ['A', 'B', 'D'], true) ? 'add' : 'wait';
-    } elseif ($tsNormal || $posN >= 2) { $level = 2; $action = 'wait'; }
+    } elseif (!$newLow && ($stabilized || $recentRes) && ($tsNormal || $posN >= 2)) { $level = 2; $action = 'wait'; }
     else { $level = 1; $action = 'wait'; }
 
     $pick = fn($i) => ['latest' => $i['latest'], 'prev_close' => $i['prev_close'], 'chg_pct' => $i['chg_pct']];
     $quotes = [];
-    foreach ($ind as $k => $v) $quotes[$k] = $v ? ['symbol' => $v['symbol'], 'quote_time' => $v['quote_time'],
+    foreach ($ind as $k => $v) $quotes[$k] = ($v && $v['bars']) ? ['symbol' => $v['symbol'], 'quote_time' => $v['quote_time'],
         'last_bar_date' => $v['last_bar_date'], 'status' => $v['status']] : null;
 
     return $snap + [
         'ok' => true, 'level' => $level, 'level_text' => SPX_LEVEL_TEXT[$level], 'action' => $action, 'action_text' => SPX_ACTION_TEXT[$action],
-        'confirmation' => $liveFinal ? 'Official Closing Confirmation' : 'Intraday Unconfirmed',
-        'term_structure' => ['r' => spx_r($rNow), 'spread' => spx_r($spreadNow, 2), 'state' => $state, 'r_prev_close' => spx_r($rPrev),
-            'inversion_streak' => $streak, 'duration_note' => $durNote, 'last_resolution' => $lastRes, 'provisional_resolution' => $prov,
+        'confirmation' => $rFinal ? 'Official Closing Confirmation' : 'Intraday Unconfirmed',
+        'term_structure' => ['r' => spx_r($rNow), 'r_date' => $rDate, 'synced' => $synced, 'spread' => spx_r($spreadNow, 2), 'state' => $state,
+            'r_prev_close' => spx_r($rPrev), 'inversion_streak' => $streak, 'duration_note' => $durNote,
+            'last_resolution' => $lastRes, 'provisional_resolution' => $prov,
             'history' => array_map(fn($x) => ['date' => $x[0], 'r' => round($x[1], 4)], array_slice($rh, -60))],
         'spx' => $pick($spx) + ['low20' => $low20, 'new_low' => $newLow, 'stabilized' => $stabilized, 'zone' => $zone,
             'sessions_below_invalidation' => $below, 'zones_stale' => $stale,
@@ -265,39 +288,58 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
     ];
 }
 
+const SPX_CLASS_ALERT = [
+    'suspend' => ['⚠ WARNING — 潜在抄底策略失效：暂停机械加仓，重新评估市场条件',
+        '⚠ WARNING — Potential Bottom-Buying Strategy Invalidation. Suspend Mechanical Accumulation and Reassess Market Conditions.'],
+    'add_A' => ['潜在第一阶段小仓位建仓机会（Scenario A）', 'Potential First-Stage Small Accumulation Opportunity (Scenario A)'],
+    'add_B' => ['潜在第二阶段建仓机会（Scenario B）', 'Potential Second-Stage Accumulation Opportunity (Scenario B)'],
+    'add_D' => ['趋势确认 — 评估部分仓位回补（Scenario D）', 'Trend Confirmation — Evaluate Partial Position Re-entry (Scenario D)'],
+];
+
 function spx_detect_events(?array $prev, array $cur): array {
     if (empty($cur['ok'])) return [];
-    $ev = []; $day = substr($cur['generated_at'], 0, 10);
+    $ev = [];
     $ts = $cur['term_structure']; $pts = $prev['term_structure'] ?? [];
-    $r = $ts['r']; $pr = $pts['r'] ?? null;
-    $add = function ($key, $zh, $en) use (&$ev, $day, $cur) {
-        $ev[] = ['key' => "$key:$day", 'type' => $key, 'zh' => $zh, 'en' => $en, 'at' => $cur['generated_at']];
+    $r = $ts['r']; $pr = $pts['r'] ?? null; $rd = $ts['r_date'];
+    $q = $cur['quotes'] ?? [];
+    $add = function (string $key, string $zh, string $en) use (&$ev, $cur) {
+        $ev[] = ['key' => $key, 'type' => explode(':', $key)[0], 'zh' => $zh, 'en' => $en, 'at' => $cur['generated_at']];
     };
-    if ($prev === null) $add('monitor_start', "监控启动，基线评级 Level {$cur['level']}", "Monitor started, baseline Level {$cur['level']}");
+    if ($prev === null) $add("monitor_start:{$cur['generated_at']}", "监控启动，基线评级 Level {$cur['level']}", "Monitor started, baseline Level {$cur['level']}");
     if ($r !== null && $pr !== null) {
-        if ($r - $pr >= 0.02) $add('r_jump_' . round($r, 2), sprintf('R 上升至 %.3f（较上次可靠观察 +%.3f）', $r, $r - $pr), sprintf('R rose to %.3f (+%.3f)', $r, $r - $pr));
-        foreach ([1.05, 1.10, 1.20] as $th) if ($pr <= $th && $th < $r) $add(sprintf('r_cross_%.2f', $th), sprintf('R 上穿 %.2f（%.3f）', $th, $r), sprintf('R crossed above %.2f (%.3f)', $th, $r));
+        if ($r - $pr >= 0.02) $add(sprintf('r_jump_%.2f:%s', $r, $rd), sprintf('R 上升至 %.3f（较上次可靠观察 +%.3f）', $r, $r - $pr), sprintf('R rose to %.3f (+%.3f)', $r, $r - $pr));
+        foreach ([1.05, 1.10, 1.20] as $th) if ($pr <= $th && $th < $r) $add(sprintf('r_cross_%.2f:%s', $th, $rd), sprintf('R 上穿 %.2f（%.3f）', $th, $r), sprintf('R crossed above %.2f (%.3f)', $th, $r));
         if ($pr > 1 && $r <= 1 && $cur['confirmation'] !== 'Official Closing Confirmation')
-            $add('intraday_resolution', sprintf('盘中倒挂解除（R=%.3f，未经收盘确认）', $r), sprintf('Intraday inversion resolution (R=%.3f, unconfirmed)', $r));
-        if ($pr <= 1 && $r > 1) $add('re_inversion', sprintf('期限结构重新倒挂（R=%.3f）', $r), sprintf('Term structure re-inverted (R=%.3f)', $r));
+            $add("intraday_resolution:$rd", sprintf('盘中倒挂解除（R=%.3f，未经收盘确认）', $r), sprintf('Intraday inversion resolution (R=%.3f, unconfirmed)', $r));
+        if ($pr <= 1 && $r > 1) $add("re_inversion:$rd", sprintf('期限结构重新倒挂（R=%.3f）', $r), sprintf('Term structure re-inverted (R=%.3f)', $r));
     }
     $lr = $ts['last_resolution'];
-    if ($lr && $lr['sessions_ago'] === 0 && $lr != ($pts['last_resolution'] ?? null))
-        $ev[] = ['key' => "official_resolution:{$lr['date']}", 'type' => 'official_resolution',
-            'zh' => "收盘正式解除倒挂（此前倒挂 {$lr['inversion_days']} 日）", 'en' => "Inversion officially resolved at close after {$lr['inversion_days']} days", 'at' => $cur['generated_at']];
-    if (in_array($ts['inversion_streak'], [4, 11], true) && ($pts['inversion_streak'] ?? null) !== $ts['inversion_streak'])
-        $add("streak_{$ts['inversion_streak']}", "倒挂持续达到第 {$ts['inversion_streak']} 个交易日", "Inversion reached trading day {$ts['inversion_streak']}");
+    if ($lr && $lr['sessions_ago'] === 0)
+        $add("official_resolution:{$lr['date']}", "收盘正式解除倒挂（此前倒挂 {$lr['inversion_days']} 日）", "Inversion officially resolved at close after {$lr['inversion_days']} days");
+    $ps = $pts['inversion_streak'] ?? null; $st = $ts['inversion_streak'];
+    foreach ([4, 11] as $th) if ($ps !== null && $ps < $th && $th <= $st)
+        $add("streak_$th:$rd", "倒挂持续达到第 $th 个交易日（当前 $st 日）", "Inversion reached trading day $th (now $st)");
     $vv = $cur['vvix'];
     if ($vv && ($vv['chg_pct'] ?? 0) >= 10 && $r !== null && $r >= 0.95)
-        $add('vvix_spike', sprintf('VVIX 单日上涨 %.1f%%（期限结构倒挂或接近倒挂）', $vv['chg_pct']), sprintf('VVIX +%.1f%% in a day near/at inversion', $vv['chg_pct']));
+        $add('vvix_spike:' . ($q['vvix']['last_bar_date'] ?? ''), sprintf('VVIX 单日上涨 %.1f%%（期限结构倒挂或接近倒挂）', $vv['chg_pct']), sprintf('VVIX +%.1f%% in a day near/at inversion', $vv['chg_pct']));
     if ($cur['spx']['new_low'])
-        $add('spx_new_low', 'SPX 跌破近 20 日低点 ' . number_format($cur['spx']['low20'], 2), 'SPX broke the 20-day low ' . number_format($cur['spx']['low20'], 2));
-    if ($prev && !empty($prev['ok']) && ($prev['level'] ?? null) !== $cur['level'])
-        $add("level_{$prev['level']}_to_{$cur['level']}", "市场评级变化：Level {$prev['level']} → Level {$cur['level']}", "Classification changed: Level {$prev['level']} → Level {$cur['level']}");
+        $add("spx_new_low:{$q['spx']['last_bar_date']}", 'SPX 跌破近 20 日低点 ' . number_format($cur['spx']['low20'], 2), 'SPX broke the 20-day low ' . number_format($cur['spx']['low20'], 2));
+    if ($prev && !empty($prev['ok']) && [($prev['level'] ?? null), ($prev['action'] ?? null)] !== [$cur['level'], $cur['action']]) {
+        $k = $cur['action'] === 'suspend' ? 'suspend' : ($cur['action'] === 'add' ? 'add_' . $cur['spx']['zone'] : null);
+        [$zh, $en] = SPX_CLASS_ALERT[$k] ?? ['', ''];
+        $pl = $prev['level'] ?? ''; $pa = $prev['action'] ?? '';
+        $add("class_{$pl}{$pa}_{$cur['level']}{$cur['action']}:{$cur['generated_at']}",
+            ($zh ? "$zh。" : '') . "评级变化：Level $pl（{$pa}）→ Level {$cur['level']}（{$cur['action']}）",
+            ($en ? "$en " : '') . "Classification: Level $pl ($pa) → Level {$cur['level']} ({$cur['action']})");
+    }
     $dx = $cur['dxy'];
-    if ($dx && abs($dx['chg_pct'] ?? 0) >= 0.5) {
-        $against = ($dx['chg_pct'] > 0 && $ts['state'] === 'inverted') || ($dx['chg_pct'] < 0 && $ts['state'] !== 'inverted');
-        if ($against) $add('dxy_move', sprintf('DXY 单日 %+.2f%%，与波动率信号同向，强化当前判断', $dx['chg_pct']), sprintf('DXY %+.2f%% reinforces the volatility read', $dx['chg_pct']));
+    if ($dx && $dx['chg_pct'] !== null && $dx['trend3_pct'] !== null) {
+        $risk = $dx['chg_pct'] >= 0.5 && $dx['trend3_pct'] >= 1.0 && ($ts['state'] === 'inverted' || $ts['inversion_streak'] > 0);
+        $bottom = $dx['chg_pct'] <= -0.5 && $dx['trend3_pct'] <= -1.0 && $lr !== null && $lr['sessions_ago'] <= 5;
+        if ($risk || $bottom)
+            $add('dxy_move:' . ($q['dxy']['last_bar_date'] ?? ''),
+                sprintf('DXY 单日 %+.2f%%、3 日 %+.2f%%，', $dx['chg_pct'], $dx['trend3_pct']) . ($risk ? '与倒挂同时走强，风险加剧' : '与倒挂解除同时走弱，支持底部判断'),
+                sprintf('DXY %+.2f%% (3d %+.2f%%) ', $dx['chg_pct'], $dx['trend3_pct']) . ($risk ? 'strengthening with inversion — risk deteriorating' : 'weakening with resolution — supports bottom case'));
     }
     return $ev;
 }

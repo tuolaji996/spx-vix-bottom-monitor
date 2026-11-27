@@ -32,6 +32,13 @@ function spx_post_json(string $url, array $body, array $headers, int $timeout = 
     $ch = curl_init($url);
     curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body), CURLOPT_HTTPHEADER => $h,
         CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout]);
+    if (defined('CURLOPT_PROTOCOLS_STR')) {   // PHP 8.3+ / curl 7.85+
+        curl_setopt($ch, CURLOPT_PROTOCOLS_STR, 'http,https');
+        curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS_STR, 'http,https');
+    } else {
+        curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+        curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+    }
     $out = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     if ($out === false) throw new RuntimeException('connection error: ' . curl_error($ch));

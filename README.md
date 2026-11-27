@@ -14,13 +14,15 @@ A small web app that shows the **current Level (1/2/3) and action** live, comput
 curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
 ```
 
-Then open <http://127.0.0.1:8787>. Run the same command again to update.
+Then open <http://127.0.0.1:8787>. Run the same command again to update. Requires Python 3.10+.
+
+Run the engine tests with `python3 tests/test_engine.py`, which also checks Python/PHP parity when `php` is installed.
 
 **Docker:**
 
 ```bash
 docker build -t spx-monitor https://github.com/tuolaji996/spx-vix-bottom-monitor.git
-docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=change-me -v spx-data:/data spx-monitor
+docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=<your-long-password> -v spx-data:/data spx-monitor
 ```
 
 **PHP hosting (shared hosting, cPanel, any PHP 8.1+ server):** upload the repository, point the site at `webapp/`, copy `webapp/config.example.php` to `config.php` and set `ADMIN_TOKEN`, then add a cron job: `*/5 * * * * php /path/to/webapp/cron.php`. The Claude provider additionally needs `composer install` inside `webapp/`; OpenAI, Gemini and OpenAI-compatible endpoints work without Composer.
@@ -32,7 +34,7 @@ What you get:
 - **Scheduled scans** at 10:00–16:00 ET hourly plus 17:00 ET on US trading days, holidays and early closes included. Events are deduplicated, and the dashboard stays quiet when nothing new happens.
 - **AI analysis, bring your own key**: Claude, OpenAI, Gemini, or any OpenAI-compatible endpoint (Ollama, DeepSeek, OpenRouter…). The AI receives the prompt and the engine's snapshot and writes the alert in the mandatory format. It can run automatically on new alerts.
 - **Push alerts** to a Discord, Slack or Telegram webhook.
-- **Your data stays local**: API keys are stored only on the server you run, masked in the UI, and sent only to the provider you choose. Settings changes require an admin token whenever the server is reachable from the network.
+- **Your data stays local**: API keys are stored only on the server you run, masked in the UI, and sent only to the provider you choose. Without an admin token, settings can only be changed from a browser on the same machine. If you expose the dashboard (LAN, reverse proxy, tunnel such as ngrok or Cloudflare), set `SPX_ADMIN_TOKEN` (Python/Docker) or `ADMIN_TOKEN` (PHP). Read-only pages such as the Level, events and AI log stay public.
 
 > The rule engine is an approximation of the prompt's rules (the exact thresholds are in `webapp/engine.py`). It is conditional evidence, not investment advice, and it never trades.
 
@@ -148,13 +150,13 @@ The historical SPX levels in the prompt are initial reference zones from Novembe
 curl -fsSL https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/install.sh | bash
 ```
 
-然后打开 <http://127.0.0.1:8787>。再运行一次同一条命令就是更新。
+然后打开 <http://127.0.0.1:8787>。再运行一次同一条命令就是更新。需要 Python 3.10+。
 
 **Docker：**
 
 ```bash
 docker build -t spx-monitor https://github.com/tuolaji996/spx-vix-bottom-monitor.git
-docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=改成你的口令 -v spx-data:/data spx-monitor
+docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=<你的长口令> -v spx-data:/data spx-monitor
 ```
 
 **PHP 虚拟主机 / cPanel / 任意 PHP 8.1+ 服务器：**
@@ -171,7 +173,8 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=改成你的�
 - **定时扫描**：美股交易日 10:00–16:00（ET）每小时一次，17:00 收盘复核，自动跳过假日、处理提前收盘。事件会去重，没有新信号就保持安静。
 - **AI 分析（自带 Key）**：支持 Claude、OpenAI、Gemini，以及任何 OpenAI 兼容接口（Ollama 本地模型、DeepSeek、OpenRouter 等）。AI 读取 Prompt 和规则引擎的快照，按强制格式写告警；也可以设置成新告警时自动生成。
 - **推送告警**到 Discord、Slack 或 Telegram webhook。
-- **数据留在本地**：API Key 只存在你自己运行的服务器上，界面里会打码，只发给你选的 AI 提供商。服务器能被外网访问时，修改设置需要管理员口令。
+- **数据留在本地**：API Key 只存在你自己运行的服务器上，界面里会打码，只发给你选的 AI 提供商。
+- **管理员口令**：没设口令时，只有本机浏览器能改设置。只要对外开放（局域网、反向代理、ngrok / Cloudflare 隧道），就必须设置 `SPX_ADMIN_TOKEN`（Python / Docker）或 `ADMIN_TOKEN`（PHP）。Level、事件和 AI 记录这些只读页面仍然公开可看。
 
 ### 常见问题：能不能直接「登录」ChatGPT / Gemini / Claude 账号，或者同步各个 AI 的聊天记录？
 

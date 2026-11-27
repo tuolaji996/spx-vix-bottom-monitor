@@ -73,6 +73,7 @@ input,select{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--line
 input[type=checkbox]{width:auto}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .hint{font-size:12px;color:var(--muted)}
+.zrow{row-gap:6px}
 footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
 @media (max-width:720px){.two,.hero{grid-template-columns:1fr}.lvtxt{font-size:20px}}
 </style>
@@ -138,7 +139,7 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
     <div class="hint" data-i="keynote">API Key 只保存在你自己部署的服务器 data/ 目录里，不会发到别处（只发给你选的 AI 提供商）。</div>
     <label data-i="provider">AI 提供商</label>
     <select name="provider">
-      <option value="">— 不使用 AI（只用规则引擎）—</option>
+      <option value="">— 不使用 AI / None (rule engine only) —</option>
       <option value="anthropic">Claude (Anthropic)</option>
       <option value="openai">OpenAI</option>
       <option value="gemini">Google Gemini</option>
@@ -156,11 +157,11 @@ footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 0 30px}
     <label data-i="webhook">告警推送 Webhook（Discord / Slack / Telegram Bot URL，可选）</label>
     <div style="display:flex;gap:6px"><input name="webhook_url" placeholder="https://discord.com/api/webhooks/…"><button type="button" id="bHook" data-i="test">测试</button></div>
     <label data-i="zoneset">观察区间（基准 2026-11-09，市场结构变了请更新）</label>
-    <div class="row">
-      <input name="z_a_low" placeholder="A low"><input name="z_a_high" placeholder="A high">
-      <input name="z_b_low" placeholder="B low"><input name="z_b_high" placeholder="B high">
-      <input name="z_invalidation" placeholder="Invalidation"><input name="z_reference_low" placeholder="Reference low">
-      <input name="z_d_low" placeholder="D low"><input name="z_d_high" placeholder="D high">
+    <div class="row zrow">
+      <div><span class="hint">A low</span><input name="z_a_low" inputmode="decimal"></div><div><span class="hint">A high</span><input name="z_a_high" inputmode="decimal"></div>
+      <div><span class="hint">B low</span><input name="z_b_low" inputmode="decimal"></div><div><span class="hint">B high</span><input name="z_b_high" inputmode="decimal"></div>
+      <div><span class="hint">Invalidation / 失效线</span><input name="z_invalidation" inputmode="decimal"></div><div><span class="hint">Reference low / 参考低点</span><input name="z_reference_low" inputmode="decimal"></div>
+      <div><span class="hint">D low</span><input name="z_d_low" inputmode="decimal"></div><div><span class="hint">D high</span><input name="z_d_high" inputmode="decimal"></div>
     </div>
     <label data-i="admin">管理员口令（服务器设置了 SPX_ADMIN_TOKEN / ADMIN_TOKEN 时需要）</label>
     <input name="admin" type="password" autocomplete="off">
@@ -186,7 +187,7 @@ const T = {
       action:"动作",streak:"倒挂天数",session:"美股时段",updated:"更新",noai:"未配置 AI。点 ⚙ 设置，填入 Claude / OpenAI / Gemini 的 API Key，或本地 Ollama。",noev:"暂无新事件（没有新信号时系统保持安静）。",
       stale:"⚠ 价格区间可能已过时：SPX 已连续 {n} 个收盘低于失效线，或远离所有区间。请在设置里按最新结构更新。",cur:"当前",inval:"失效线",
       th:["指标","代码","报价时间 (ET)","最后 K 线","状态"],intraday:"盘中未确认",official:"收盘确认",lastres:"最近一次正式解除",ago:"个交易日前",days:"日",prov:"盘中已回落到 R ≤ 1（未经收盘确认）",
-      lastscan:"上次扫描",thinking:"AI 分析中…（可能需要一两分钟）"},
+      lastscan:"上次扫描",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
   en:{refresh:"Refresh",scan:"Scan now",settings:"Settings",market:"Market data",zones:"SPX observation zones (conditional, not guaranteed support)",pos:"Bottom-supporting signals",neg:"Risk signals",closes60:"(last 60 closes)",ai:"AI analysis",runai:"Run AI analysis",events:"Event log (deduplicated)",verify:"Data verification",
       disclaimer:"Rule-engine output is conditional evidence, not investment advice. Nothing trades automatically; every decision is yours. Yahoo Finance data may be delayed.",
       keynote:"Your API key is stored only in the data/ folder of the server you deployed, and is sent only to the AI provider you pick.",provider:"AI provider",model:"Model",lang:"AI output language",aionalert:"Run AI automatically on new alerts",webhook:"Alert webhook (Discord / Slack / Telegram bot URL, optional)",test:"Test",
@@ -194,7 +195,7 @@ const T = {
       action:"Action",streak:"Inversion days",session:"US session",updated:"Updated",noai:"No AI configured. Open ⚙ Settings and add a Claude / OpenAI / Gemini key, or a local Ollama endpoint.",noev:"No new events yet (the monitor stays silent without a new signal).",
       stale:"⚠ Zones may be outdated: SPX has closed below the invalidation line for {n} sessions, or is far from every zone. Update them in Settings.",cur:"Now",inval:"Invalidation",
       th:["Indicator","Symbol","Quote time (ET)","Last bar","Status"],intraday:"Intraday unconfirmed",official:"Official close",lastres:"Last official resolution",ago:"sessions ago",days:"d",prov:"Intraday back to R ≤ 1 (not confirmed by a close)",
-      lastscan:"Last scan",thinking:"Running AI analysis… (can take a minute or two)"}
+      lastscan:"Last scan",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
 };
 const t = k => (T[LANG] && T[LANG][k]) || T.zh[k] || k;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -216,7 +217,7 @@ function applyI18n(){
   $("#bLang").textContent = LANG === "zh" ? "EN" : "中文";
 }
 
-function renderHero(s, lastScan){
+function renderHero(s, lastScan, pending){
   const h = $("#hero");
   if (!s.ok){ h.className = "panel hero l1"; h.innerHTML = `<div><div class="lvnum">Data</div><div class="lvtxt">${esc(s.summary)}</div></div>`; return; }
   h.className = "panel hero l" + s.level;
@@ -231,6 +232,8 @@ function renderHero(s, lastScan){
         <span class="badge">${t("updated")}: ${fmtT(s.generated_at)} ET</span>
         ${lastScan?`<span class="badge">${t("lastscan")}: ${fmtT(lastScan.at)} (${esc(lastScan.reason)})</span>`:""}
         ${ts.provisional_resolution?`<span class="badge warn">${t("prov")}</span>`:""}
+        ${ts.synced?"":`<span class="badge warn">${t("unsynced")} ${esc(ts.r_date)}</span>`}
+        ${pending?`<span class="badge warn">${t("pending")}: ${pending}</span>`:""}
       </div></div>
     <div style="text-align:right"><div class="lvnum">R</div><div class="lvtxt" style="font-size:34px">${num(ts.r,3)}</div><div class="hint">${t("streak")}: ${ts.inversion_streak}</div></div>`;
 }
@@ -242,7 +245,7 @@ function renderCards(s){
     ["SPX", num(s.spx.latest), chg(s.spx.chg_pct)],
     ["VIX", num(s.vix.latest), chg(s.vix.chg_pct)],
     ["VIX3M", num(s.vix3m.latest), chg(s.vix3m.chg_pct)],
-    ["R = VIX/VIX3M", num(ts.r,3), `prev close ${num(ts.r_prev_close,3)}`],
+    ["R = VIX/VIX3M", num(ts.r,3), `${esc(ts.r_date)} · prev close ${num(ts.r_prev_close,3)}${ts.synced?"":" · ⚠"}`],
     ["Spread", num(ts.spread), ts.state],
     ["VVIX", num(vv.latest), `${chg(vv.chg_pct)} · 3d ${chg(vv.trend3_pct)}`],
     ["DXY", num(dx.latest,3), `${chg(dx.chg_pct)} · 3d ${chg(dx.trend3_pct)} · 5d ${chg(dx.trend5_pct)}`],
@@ -294,7 +297,7 @@ function renderVerify(s){
     const q = (s.quotes||{})[k];
     return `<tr><td>${names[k]}</td><td><a href="${esc(s.sources[k])}" target="_blank" rel="noopener">${esc(q?q.symbol:"—")}</a></td><td>${q?fmtT(q.quote_time):"missing"}</td><td>${q?esc(q.last_bar_date):"—"}</td><td>${q?(q.status==="official_close"?t("official"):t("intraday")):"—"}</td></tr>`;
   }).join("");
-  $("#errs").textContent = (s.errors||[]).join("\n");
+  $("#errs").textContent = [...(s.errors||[]), ...(s.warnings||[])].join("\n");
 }
 
 function md(src){
@@ -325,7 +328,7 @@ async function loadStatus(){
   $("#bRefresh").disabled = true;
   try {
     const j = await api("status"); SNAP = j.snapshot;
-    renderHero(SNAP, j.last_scan);
+    renderHero(SNAP, j.last_scan, j.pending_alerts);
     $("#sub").textContent = `SPX · VIX · VIX3M · VVIX · DXY — backend: ${j.backend}`;
     if (SNAP.ok){ renderCards(SNAP); renderZones(SNAP); renderSignals(SNAP);
       spark($("#rchart"), SNAP.term_structure.history, "r", 1); spark($("#schart"), SNAP.spx.history, "close", SNAP.zones.invalidation); }

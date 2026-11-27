@@ -138,17 +138,43 @@ def pct(a, b):
     return (a / b - 1.0) * 100.0
 
 
-def split_bars(series: dict, now: datetime):
-    """Return (completed bars, latest value, latest is_final)."""
-    bars = series["bars"]
-    done = [b for b in bars if bar_is_final(date.fromisoformat(b["date"]), now)]
-    latest = series["price"] if series["price"] is not None else (bars[-1]["close"] if bars else None)
-    final = bool(bars) and len(done) == len(bars)
-    return done, latest, final
-
-
 def r4(x, n=4):
     return None if x is None else round(x, n)
+
+
+def normalize(series: dict, now: datetime) -> dict:
+    """Trading-day bars with the live quote folded into the latest session.
+
+    - Bars on weekends/NYSE holidays are dropped (Yahoo prints ^VIX and DXY bars
+      on equity holidays; ^VIX3M does not).
+    - If the quote belongs to a session newer than the last bar (e.g. Yahoo left
+      today's close null), a bar for that session is appended, so a missing bar
+      never makes an intraday value look like a completed close.
+    - Finality comes from the session date + close time, not from bar counts.
+    """
+    bars = [dict(b) for b in series["bars"] if is_trading_day(date.fromisoformat(b["date"]))]
+    price, qt = series.get("price"), series.get("quote_time")
+    if price is not None and qt:
+        qd = qt[:10]
+        if is_trading_day(date.fromisoformat(qd)) and qd <= now.date().isoformat():
+            if bars and bars[-1]["date"] == qd:
+                bars[-1]["close"] = price
+                bars[-1]["low"] = min(bars[-1]["low"], price)
+            elif not bars or qd > bars[-1]["date"]:
+                bars.append({"date": qd, "close": price, "low": price})
+    if not bars:
+        return {"bars": [], "done": []}
+    final = bar_is_final(date.fromisoformat(bars[-1]["date"]), now)
+    done = bars if final else bars[:-1]
+    prev = (done[-2]["close"] if len(done) >= 2 else None) if final else (done[-1]["close"] if done else None)
+    latest = bars[-1]["close"]
+    return {
+        "symbol": series["symbol"], "bars": bars, "done": done, "final": final,
+        "latest": latest, "prev_close": prev, "chg_pct": pct(latest, prev),
+        "quote_time": qt, "last_bar_date": bars[-1]["date"],
+        "status": "official_close" if final else "intraday_unconfirmed",
+        "closes": [b["close"] for b in done],
+    }
 
 
 # ---------------------------------------------------------------- evaluate
@@ -157,11 +183,15 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
     now = now or datetime.now(ET)
     z = dict(DEFAULT_ZONES)
     z.update(zones or {})
-    missing = [k for k, v in data.items() if not v or not v["bars"]]
+    ind = {k: normalize(v, now) if v else None for k, v in data.items()}
+    for k in SYMBOLS:
+        ind.setdefault(k, None)
+    missing = [k for k, v in ind.items() if not v or not v["bars"]]
     snap = {
         "generated_at": now.isoformat(timespec="seconds"),
         "session": market_session(now),
         "errors": list(errors),
+        "warnings": [],
         "missing": missing,
         "zones": z,
         "sources": SOURCE_LINKS,
@@ -171,33 +201,26 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
                     summary="核心数据缺失，无法评级（不会猜测缺失数据）。 / Core data missing; no rating issued.")
         return snap
 
-    ind = {}
-    for k in SYMBOLS:
-        s = data.get(k)
-        if not s or not s["bars"]:
-            ind[k] = None
-            continue
-        done, latest, final = split_bars(s, now)
-        prev = done[-1]["close"] if done and not final else (done[-2]["close"] if len(done) >= 2 else None)
-        closes = [b["close"] for b in done]
-        ind[k] = {
-            "symbol": s["symbol"], "latest": latest, "prev_close": prev, "chg_pct": pct(latest, prev),
-            "quote_time": s["quote_time"], "last_bar_date": s["bars"][-1]["date"],
-            "status": "official_close" if final else "intraday_unconfirmed",
-            "done": done, "closes": closes,
-        }
+    spx, vix, vix3m, vvix, dxy = (ind[k] for k in ("spx", "vix", "vix3m", "vvix", "dxy"))
 
-    spx, vix, vix3m, vvix, dxy = (ind.get(k) for k in ("spx", "vix", "vix3m", "vvix", "dxy"))
-
-    # --- term structure on completed closes (aligned by date)
-    v3 = {b["date"]: b["close"] for b in vix3m["done"]}
-    r_hist = [(b["date"], b["close"] / v3[b["date"]]) for b in vix["done"] if b["date"] in v3 and v3[b["date"]]]
-    r_now = vix["latest"] / vix3m["latest"] if vix["latest"] and vix3m["latest"] else None
-    spread_now = vix["latest"] - vix3m["latest"] if r_now is not None else None
-    r_prev_close = r_hist[-1][1] if r_hist else None
-    live_is_final = vix["status"] == "official_close" and vix3m["status"] == "official_close"
-    if live_is_final and len(r_hist) >= 2:
-        r_prev_close = r_hist[-2][1]
+    # --- term structure: only ever divide VIX and VIX3M values from the same session
+    vmap = {b["date"]: b["close"] for b in vix["bars"]}
+    v3map = {b["date"]: b["close"] for b in vix3m["bars"]}
+    r_all = [(d, vmap[d] / v3map[d]) for d in sorted(set(vmap) & set(v3map)) if v3map[d]]
+    if not r_all:
+        snap.update(level=None, action=None, ok=False, summary="VIX/VIX3M 没有共同交易日数据 / no aligned VIX/VIX3M data")
+        return snap
+    r_date, r_now = r_all[-1]
+    r_final = bar_is_final(date.fromisoformat(r_date), now)
+    spread_now = vmap[r_date] - v3map[r_date]
+    r_hist = [(d, r) for d, r in r_all if bar_is_final(date.fromisoformat(d), now)]
+    prior = [r for d, r in r_hist if d < r_date]
+    r_prev_close = prior[-1] if prior else None
+    synced = vix["last_bar_date"] == vix3m["last_bar_date"] == r_date
+    if not synced:
+        snap["warnings"].append(
+            f"VIX ({vix['last_bar_date']}) 与 VIX3M ({vix3m['last_bar_date']}) 最新报价不属于同一交易时段，R 使用共同时段 {r_date} 的数值。"
+            f" / VIX and VIX3M quotes are from different sessions; R uses the last common session {r_date}.")
 
     streak = 0
     for _, r in reversed(r_hist):
@@ -206,28 +229,20 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
         else:
             break
 
-    last_resolution = None  # most recent completed transition >1 -> <=1
+    last_resolution = None  # most recent completed-close transition >1 -> <=1
     for i in range(len(r_hist) - 1, 0, -1):
         if r_hist[i][1] <= 1 < r_hist[i - 1][1]:
             n, j = 0, i - 1
             while j >= 0 and r_hist[j][1] > 1:
                 n += 1
                 j -= 1
-            last_resolution = {"date": r_hist[i][0], "inversion_days": n,
-                               "sessions_ago": len(r_hist) - 1 - i}
+            last_resolution = {"date": r_hist[i][0], "inversion_days": n, "sessions_ago": len(r_hist) - 1 - i}
             break
 
-    if r_now is None:
-        ts_state = "unknown"
-    elif r_now > 1:
-        ts_state = "inverted"
-    elif r_now == 1:
-        ts_state = "flat"
-    else:
-        ts_state = "normal"
-
-    provisional_resolution = (not live_is_final and r_now is not None and r_now <= 1
-                              and r_prev_close is not None and r_prev_close > 1)
+    ts_state = "inverted" if r_now > 1 else ("flat" if r_now == 1 else "normal")
+    ts_normal = ts_state in ("normal", "flat")
+    # intraday R back at/below 1 while the completed closes are still inverted
+    provisional_resolution = (not r_final) and r_now <= 1 and streak > 0
     if streak == 0:
         duration_note = "无倒挂 / no active inversion"
     elif streak <= 3:
@@ -237,25 +252,25 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
     else:
         duration_note = ">10 日：持续性压力 / persistent stress"
 
+    def before_latest(ser):  # completed closes strictly before the latest session
+        return ser["closes"][:-1] if ser["final"] else ser["closes"]
+
     # --- VVIX
     vv = None
-    if vvix:
-        c = vvix["closes"]
-        base = c if vvix["status"] != "official_close" else c[:-1]  # closes before the latest session
-        ref3 = base[-3] if len(base) >= 3 else None
-        window = sorted(c[-120:])
+    if vvix and vvix["bars"]:
+        base = before_latest(vvix)
+        window = sorted(vvix["closes"][-120:])
         p75 = window[int(len(window) * 0.75)] if window else None
         vv = {
             "latest": vvix["latest"], "prev_close": vvix["prev_close"], "chg_pct": vvix["chg_pct"],
-            "trend3_pct": pct(vvix["latest"], ref3),
+            "trend3_pct": pct(vvix["latest"], base[-3]) if len(base) >= 3 else None,
             "p75_120d": p75, "elevated": (vvix["latest"] > p75) if p75 else None,
         }
 
     # --- DXY
     dx = None
-    if dxy:
-        c = dxy["closes"]
-        base = c if dxy["status"] != "official_close" else c[:-1]
+    if dxy and dxy["bars"]:
+        base = before_latest(dxy)
         dx = {
             "latest": dxy["latest"], "prev_close": dxy["prev_close"], "chg_pct": dxy["chg_pct"],
             "trend3_pct": pct(dxy["latest"], base[-3]) if len(base) >= 3 else None,
@@ -263,23 +278,23 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
         }
 
     # --- SPX structure
-    sd = spx["done"]
-    hist = sd if spx["status"] != "official_close" else sd[:-1]  # bars before the latest session
+    sb = spx["bars"]                      # completed sessions + the live one (if any)
+    hist = sb[:-1]                        # sessions before the latest one
+    p = spx["latest"]
     prior20 = hist[-20:]
     low20 = min(b["low"] for b in prior20) if prior20 else None
-    new_low = low20 is not None and spx["latest"] < low20
-    last3_lows = [b["low"] for b in sd[-3:]]
-    prior10 = sd[-13:-3]
-    recent_new_low = bool(prior10) and min(last3_lows + [spx["latest"]]) < min(b["low"] for b in prior10)
-    stabilized = (not recent_new_low) and spx["prev_close"] is not None and spx["latest"] >= spx["prev_close"]
+    new_low = low20 is not None and p < low20
+    last3_lows = [b["low"] for b in sb[-3:]]
+    prior10 = sb[-13:-3]
+    recent_new_low = bool(prior10) and min(last3_lows) < min(b["low"] for b in prior10)
+    stabilized = (not recent_new_low) and spx["prev_close"] is not None and p >= spx["prev_close"]
     sessions_below_inv = 0
-    for b in reversed(sd):
+    for b in reversed(spx["done"]):
         if b["close"] < z["invalidation"]:
             sessions_below_inv += 1
         else:
             break
 
-    p = spx["latest"]
     if p < z["invalidation"]:
         zone = "C"
     elif z["b_low"] <= p <= z["b_high"]:
@@ -300,18 +315,19 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
 
     recent_res = last_resolution is not None and last_resolution["sessions_ago"] <= 5
     priority_res = recent_res and 4 <= last_resolution["inversion_days"] <= 10
-    r_jump = r_now is not None and r_prev_close is not None and (r_now - r_prev_close) >= 0.02
+    r_jump = r_prev_close is not None and (r_now - r_prev_close) >= 0.02
     vv_fall = vv is not None and (vv["chg_pct"] or 0) < 0 and (vv["trend3_pct"] or 0) < 0
     vv_rise = vv is not None and (vv["chg_pct"] or 0) > 0
-    vv_spike = vv is not None and (vv["chg_pct"] or 0) >= 10 and r_now is not None and r_now >= 0.95
+    vv_spike = vv is not None and (vv["chg_pct"] or 0) >= 10 and r_now >= 0.95
     dx_weak = dx is not None and (dx["chg_pct"] or 0) < 0 and (dx["trend3_pct"] or 0) < 0
     dx_strong = dx is not None and (dx["chg_pct"] or 0) > 0 and (dx["trend3_pct"] or 0) > 0
+    inv_txt = f"{z['invalidation']:,.0f}"
 
     positives = [
-        sig("ts_normal", ts_state in ("normal", "flat"),
+        sig("ts_normal", ts_normal,
             "期限结构正常 (R ≤ 1)" + ("（盘中，未经收盘确认）" if provisional_resolution else ""),
             "Term structure normal (R ≤ 1)" + (" (intraday, unconfirmed)" if provisional_resolution else "")),
-        sig("resolved", recent_res and not provisional_resolution,
+        sig("resolved", recent_res,
             "近 5 日收盘正式解除倒挂" + ("（4–10 日优先窗口）" if priority_res else ""),
             "Inversion officially resolved at a close in last 5 sessions" + (" (4–10 day window)" if priority_res else "")),
         sig("vvix_fall", vv_fall, "VVIX 当日与 3 日趋势均回落", "VVIX falling (1-day and 3-day)"),
@@ -325,18 +341,19 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
         sig("vvix_rise", vv_rise, "VVIX 上升" + ("（单日 ≥10%）" if vv_spike else ""), "VVIX rising" + (" (≥10% day)" if vv_spike else "")),
         sig("vvix_elevated", vv is not None and vv["elevated"], "VVIX 高于近 120 日 75 分位", "VVIX above 120-day 75th percentile"),
         sig("spx_new_low", new_low, "SPX 跌破近 20 日低点", "SPX broke the 20-day low"),
-        sig("below_invalidation", p < z["invalidation"], f"SPX 低于失效线 {z['invalidation']:,}", f"SPX below invalidation {z['invalidation']:,}"),
+        sig("below_invalidation", p < z["invalidation"], f"SPX 低于失效线 {inv_txt}", f"SPX below invalidation {inv_txt}"),
         sig("dxy_strong", dx_strong, "DXY 走强（当日与 3 日）", "DXY strengthening (1-day and 3-day)"),
     ]
     pos_n = sum(s["on"] for s in positives)
 
+    # --- classification (spec §7 scenarios + §8 levels)
     invalid = p < z["invalidation"] or (new_low and (vv_rise or (ts_state == "inverted" and r_jump)))
     if invalid:
         level, action = 1, "suspend"
-    elif (ts_state in ("normal", "flat") and vv_fall and stabilized and not new_low
+    elif (ts_normal and streak == 0 and not provisional_resolution and vv_fall and stabilized and not new_low
           and last_resolution is not None and last_resolution["sessions_ago"] <= 10):
-        level, action = 3, "add" if zone in ("A", "B", "D") else "wait"
-    elif ts_state in ("normal", "flat") or pos_n >= 2:
+        level, action = 3, ("add" if zone in ("A", "B", "D") else "wait")
+    elif not new_low and (stabilized or recent_res) and (ts_normal or pos_n >= 2):
         level, action = 2, "wait"
     else:
         level, action = 1, "wait"
@@ -344,23 +361,24 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
     snap.update(
         ok=True,
         level=level, level_text=LEVEL_TEXT[level], action=action, action_text=ACTION_TEXT[action],
-        confirmation="Official Closing Confirmation" if live_is_final else "Intraday Unconfirmed",
+        confirmation="Official Closing Confirmation" if r_final else "Intraday Unconfirmed",
         term_structure={
-            "r": r4(r_now), "spread": r4(spread_now, 2), "state": ts_state, "r_prev_close": r4(r_prev_close),
-            "inversion_streak": streak, "duration_note": duration_note,
+            "r": r4(r_now), "r_date": r_date, "synced": synced, "spread": r4(spread_now, 2), "state": ts_state,
+            "r_prev_close": r4(r_prev_close), "inversion_streak": streak, "duration_note": duration_note,
             "last_resolution": last_resolution, "provisional_resolution": provisional_resolution,
             "history": [{"date": d, "r": round(r, 4)} for d, r in r_hist[-60:]],
         },
-        spx={"latest": spx["latest"], "prev_close": spx["prev_close"], "chg_pct": spx["chg_pct"],
+        spx={"latest": p, "prev_close": spx["prev_close"], "chg_pct": spx["chg_pct"],
              "low20": low20, "new_low": new_low, "stabilized": stabilized, "zone": zone,
              "sessions_below_invalidation": sessions_below_inv, "zones_stale": zones_stale,
-             "history": [{"date": b["date"], "close": b["close"]} for b in sd[-60:]]},
-        vix={k: ind["vix"][k] for k in ("latest", "prev_close", "chg_pct")},
-        vix3m={k: ind["vix3m"][k] for k in ("latest", "prev_close", "chg_pct")},
+             "history": [{"date": b["date"], "close": b["close"]} for b in spx["done"][-60:]]},
+        vix={k: vix[k] for k in ("latest", "prev_close", "chg_pct")},
+        vix3m={k: vix3m[k] for k in ("latest", "prev_close", "chg_pct")},
         vvix=vv, dxy=dx,
         signals={"positive": positives, "negative": negatives},
-        quotes={k: (None if v is None else {"symbol": v["symbol"], "quote_time": v["quote_time"],
-                                            "last_bar_date": v["last_bar_date"], "status": v["status"]})
+        quotes={k: (None if not v or not v["bars"] else
+                    {"symbol": v["symbol"], "quote_time": v["quote_time"], "last_bar_date": v["last_bar_date"],
+                     "status": v["status"]})
                 for k, v in ind.items()},
     )
     return snap
@@ -368,52 +386,74 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
 
 # ---------------------------------------------------------------- events
 
+CLASS_ALERT = {
+    "suspend": ("⚠ WARNING — 潜在抄底策略失效：暂停机械加仓，重新评估市场条件",
+                "⚠ WARNING — Potential Bottom-Buying Strategy Invalidation. Suspend Mechanical Accumulation and Reassess Market Conditions."),
+    "add_A": ("潜在第一阶段小仓位建仓机会（Scenario A）", "Potential First-Stage Small Accumulation Opportunity (Scenario A)"),
+    "add_B": ("潜在第二阶段建仓机会（Scenario B）", "Potential Second-Stage Accumulation Opportunity (Scenario B)"),
+    "add_D": ("趋势确认 — 评估部分仓位回补（Scenario D）", "Trend Confirmation — Evaluate Partial Position Re-entry (Scenario D)"),
+}
+
+
 def detect_events(prev: dict | None, cur: dict) -> list[dict]:
-    """Compare two snapshots and return newly triggered events (section 6 of the spec)."""
+    """Compare two snapshots and return triggered events (spec §6).
+
+    Keys carry the market session they refer to, so a weekend/holiday re-scan
+    of the same bar cannot re-fire them; classification changes are keyed by
+    scan time, because the prev != cur comparison already dedupes them.
+    """
     if not cur.get("ok"):
         return []
     ev = []
-    day = cur["generated_at"][:10]
     ts, pts = cur["term_structure"], (prev or {}).get("term_structure") or {}
-    r, pr = ts["r"], pts.get("r")
+    r, pr, rd = ts["r"], pts.get("r"), ts["r_date"]
+    q = cur.get("quotes") or {}
 
     def add(key, zh, en):
-        ev.append({"key": f"{key}:{day}", "type": key, "zh": zh, "en": en, "at": cur["generated_at"]})
+        ev.append({"key": key, "type": key.split(":")[0], "zh": zh, "en": en, "at": cur["generated_at"]})
 
     if prev is None:
-        add("monitor_start", f"监控启动，基线评级 Level {cur['level']}", f"Monitor started, baseline Level {cur['level']}")
+        add(f"monitor_start:{cur['generated_at']}", f"监控启动，基线评级 Level {cur['level']}",
+            f"Monitor started, baseline Level {cur['level']}")
     if r is not None and pr is not None:
         if r - pr >= 0.02:
-            add(f"r_jump_{round(r, 2)}", f"R 上升至 {r:.3f}（较上次可靠观察 +{r - pr:.3f}）", f"R rose to {r:.3f} (+{r - pr:.3f})")
+            add(f"r_jump_{r:.2f}:{rd}", f"R 上升至 {r:.3f}（较上次可靠观察 +{r - pr:.3f}）", f"R rose to {r:.3f} (+{r - pr:.3f})")
         for th in (1.05, 1.10, 1.20):
             if pr <= th < r:
-                add(f"r_cross_{th}", f"R 上穿 {th:.2f}（{r:.3f}）", f"R crossed above {th:.2f} ({r:.3f})")
+                add(f"r_cross_{th:.2f}:{rd}", f"R 上穿 {th:.2f}（{r:.3f}）", f"R crossed above {th:.2f} ({r:.3f})")
         if pr > 1 >= r and cur["confirmation"] != "Official Closing Confirmation":
-            add("intraday_resolution", f"盘中倒挂解除（R={r:.3f}，未经收盘确认）", f"Intraday inversion resolution (R={r:.3f}, unconfirmed)")
+            add(f"intraday_resolution:{rd}", f"盘中倒挂解除（R={r:.3f}，未经收盘确认）", f"Intraday inversion resolution (R={r:.3f}, unconfirmed)")
         if pr <= 1 < r:
-            add("re_inversion", f"期限结构重新倒挂（R={r:.3f}）", f"Term structure re-inverted (R={r:.3f})")
+            add(f"re_inversion:{rd}", f"期限结构重新倒挂（R={r:.3f}）", f"Term structure re-inverted (R={r:.3f})")
     lr = ts.get("last_resolution")
-    if lr and lr["sessions_ago"] == 0 and lr != pts.get("last_resolution"):
-        ev.append({"key": f"official_resolution:{lr['date']}", "type": "official_resolution",
-                   "zh": f"收盘正式解除倒挂（此前倒挂 {lr['inversion_days']} 日）",
-                   "en": f"Inversion officially resolved at close after {lr['inversion_days']} days", "at": cur["generated_at"]})
-    if ts["inversion_streak"] in (4, 11) and pts.get("inversion_streak") != ts["inversion_streak"]:
-        add(f"streak_{ts['inversion_streak']}", f"倒挂持续达到第 {ts['inversion_streak']} 个交易日",
-            f"Inversion reached trading day {ts['inversion_streak']}")
+    if lr and lr["sessions_ago"] == 0:
+        add(f"official_resolution:{lr['date']}", f"收盘正式解除倒挂（此前倒挂 {lr['inversion_days']} 日）",
+            f"Inversion officially resolved at close after {lr['inversion_days']} days")
+    ps, st = pts.get("inversion_streak"), ts["inversion_streak"]
+    for th in (4, 11):
+        if ps is not None and ps < th <= st:
+            add(f"streak_{th}:{rd}", f"倒挂持续达到第 {th} 个交易日（当前 {st} 日）", f"Inversion reached trading day {th} (now {st})")
     vv = cur.get("vvix")
     if vv and (vv["chg_pct"] or 0) >= 10 and r is not None and r >= 0.95:
-        add("vvix_spike", f"VVIX 单日上涨 {vv['chg_pct']:.1f}%（期限结构倒挂或接近倒挂）", f"VVIX +{vv['chg_pct']:.1f}% in a day near/at inversion")
+        add(f"vvix_spike:{(q.get('vvix') or {}).get('last_bar_date')}", f"VVIX 单日上涨 {vv['chg_pct']:.1f}%（期限结构倒挂或接近倒挂）",
+            f"VVIX +{vv['chg_pct']:.1f}% in a day near/at inversion")
     if cur["spx"]["new_low"]:
-        add("spx_new_low", f"SPX 跌破近 20 日低点 {cur['spx']['low20']:,.2f}", f"SPX broke the 20-day low {cur['spx']['low20']:,.2f}")
-    if prev and prev.get("ok") and prev.get("level") != cur["level"]:
-        add(f"level_{prev.get('level')}_to_{cur['level']}", f"市场评级变化：Level {prev.get('level')} → Level {cur['level']}",
-            f"Classification changed: Level {prev.get('level')} → Level {cur['level']}")
+        add(f"spx_new_low:{q['spx']['last_bar_date']}", f"SPX 跌破近 20 日低点 {cur['spx']['low20']:,.2f}",
+            f"SPX broke the 20-day low {cur['spx']['low20']:,.2f}")
+    if prev and prev.get("ok") and (prev.get("level"), prev.get("action")) != (cur["level"], cur["action"]):
+        k = "suspend" if cur["action"] == "suspend" else (f"add_{cur['spx']['zone']}" if cur["action"] == "add" else None)
+        zh, en = CLASS_ALERT.get(k, ("", ""))
+        add(f"class_{prev.get('level')}{prev.get('action')}_{cur['level']}{cur['action']}:{cur['generated_at']}",
+            (zh + "。" if zh else "") + f"评级变化：Level {prev.get('level')}（{prev.get('action')}）→ Level {cur['level']}（{cur['action']}）",
+            (en + " " if en else "") + f"Classification: Level {prev.get('level')} ({prev.get('action')}) → Level {cur['level']} ({cur['action']})")
     dx = cur.get("dxy")
-    if dx and abs(dx["chg_pct"] or 0) >= 0.5:
-        against = (dx["chg_pct"] > 0 and ts["state"] == "inverted") or (dx["chg_pct"] < 0 and ts["state"] != "inverted")
-        if against:
-            add("dxy_move", f"DXY 单日 {dx['chg_pct']:+.2f}%，与波动率信号同向，强化当前判断",
-                f"DXY {dx['chg_pct']:+.2f}% reinforces the volatility read")
+    if dx and dx["chg_pct"] is not None and dx["trend3_pct"] is not None:
+        risk = dx["chg_pct"] >= 0.5 and dx["trend3_pct"] >= 1.0 and (ts["state"] == "inverted" or ts["inversion_streak"] > 0)
+        bottom = dx["chg_pct"] <= -0.5 and dx["trend3_pct"] <= -1.0 and lr is not None and lr["sessions_ago"] <= 5
+        if risk or bottom:
+            add(f"dxy_move:{(q.get('dxy') or {}).get('last_bar_date')}",
+                f"DXY 单日 {dx['chg_pct']:+.2f}%、3 日 {dx['trend3_pct']:+.2f}%，" + ("与倒挂同时走强，风险加剧" if risk else "与倒挂解除同时走弱，支持底部判断"),
+                f"DXY {dx['chg_pct']:+.2f}% (3d {dx['trend3_pct']:+.2f}%) " + ("strengthening with inversion — risk deteriorating" if risk else "weakening with resolution — supports bottom case"))
     return ev
 
 
@@ -424,9 +464,9 @@ def run(zones: dict | None = None) -> dict:
 
 if __name__ == "__main__":
     s = run()
-    print(json.dumps({k: s[k] for k in ("level", "action", "confirmation", "session")}, ensure_ascii=False))
+    print(json.dumps({k: s.get(k) for k in ("level", "action", "confirmation", "session", "warnings")}, ensure_ascii=False))
     print(json.dumps(s["term_structure"] | {"history": "..."}, ensure_ascii=False))
     print(json.dumps(s["spx"] | {"history": "..."}, ensure_ascii=False))
-    print(json.dumps({"vvix": s["vvix"], "dxy": s["dxy"]}, ensure_ascii=False))
+    print(json.dumps({"vvix": s["vvix"], "dxy": s["dxy"], "quotes": s["quotes"]}, ensure_ascii=False))
     for g in ("positive", "negative"):
         print(g, [x["key"] for x in s["signals"][g] if x["on"]])

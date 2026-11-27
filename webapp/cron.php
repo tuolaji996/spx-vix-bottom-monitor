@@ -14,8 +14,8 @@ if (!$force && !(spx_is_trading_day($now) && (int)$now->format('i') < 5 && $hour
 
 $slot = $now->format('Y-m-d H');
 $last = spx_load('cron_slot.json', ['slot' => '']);
-if (!$force && $last['slot'] === $slot) exit(0);
-spx_save('cron_slot.json', ['slot' => $slot]);
+if (!$force && ($last['slot'] ?? '') === $slot) exit(0);
 
 $r = spx_scan($force ? 'manual-cli' : ($hour === 17 ? 'scheduled-close' : 'scheduled'));
+if (!empty($r['snapshot']['ok'])) spx_save('cron_slot.json', ['slot' => $slot]);   // data failure → retried next run
 echo ($r['snapshot']['level'] ?? 'n/a') . ' · new events: ' . count($r['new_events']) . PHP_EOL;
