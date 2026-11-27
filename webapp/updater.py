@@ -1,7 +1,7 @@
 """Self-update from the official GitHub releases of tuolaji996/spx-vix-bottom-monitor.
 
 Only this one repository is ever contacted. Install kinds:
-  git     - `git pull --ff-only origin main` (what install.sh sets up)
+  git     - `git pull --ff-only` on the cloned branch (what install.sh / install.ps1 set up)
   tarball - download the release tarball and copy it over the install (data/ and .venv/ untouched)
   docker  - check only; the image is rebuilt/pulled by the user
 """
@@ -151,7 +151,7 @@ def apply() -> dict:
     req_file = os.path.join(HERE, "requirements.txt")
     req_before = open(req_file, encoding="utf-8").read() if os.path.exists(req_file) else ""
     if info["kind"] == "git":
-        _run(["git", "-C", ROOT, "pull", "--ff-only", "--quiet", "origin", "main"])
+        _run(["git", "-C", ROOT, "pull", "--ff-only", "--quiet"])   # the branch the installer cloned (main by default)
     else:
         _apply_tarball(info["latest"]["tag"])
     warning = ""
