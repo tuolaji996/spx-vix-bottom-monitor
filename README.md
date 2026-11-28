@@ -59,6 +59,7 @@ What you get:
 - **Push alerts** to a Discord, Slack or Telegram webhook.
 - **Updates from GitHub**: the dashboard checks this repository's latest release (every 6 hours, or via **Check for updates** in the footer) and shows a banner when a new version exists. One-command installs update with one click, and can install new versions automatically (Settings → *Install new versions automatically*, on by default). The app then restarts itself; your data, keys and settings are kept. Docker: rebuild the image. PHP: re-upload `webapp/` (keep `data/` and `config.php`).
 - **Your data stays local**: API keys are stored only on the server you run, masked in the UI, and sent only to the provider you choose. Without an admin token, settings can only be changed from a browser on the same machine. If you expose the dashboard (LAN, reverse proxy, tunnel such as ngrok or Cloudflare), set `SPX_ADMIN_TOKEN` (Python/Docker) or `ADMIN_TOKEN` (PHP). Read-only pages such as the Level, events and AI log stay public.
+- **Configuration options**: `install.sh` / `server.py` support `SPX_PORT` (default `8787`), `SPX_DIR` (install directory), `SPX_DATA_DIR` (data directory), `SPX_ADMIN_TOKEN`, and `--no-scheduler`.
 
 > The rule engine is an approximation of the prompt's rules (the exact thresholds are in `webapp/engine.py`). It is conditional evidence, not investment advice, and it never trades.
 
@@ -95,8 +96,8 @@ The prompt itself only defines the monitoring logic. The web dashboard above add
 
 The prompt is designed for U.S. equity trading days:
 
-- Hourly scans from **10:00 to 16:00 America/Toronto**
-- One additional finalized-close check at **17:00 America/Toronto**
+- Hourly scans from **10:00 to 16:00 America/New_York (ET)**
+- One additional finalized-close check at **17:00 America/New_York (ET)**
 - Skip U.S. market holidays
 - Account for early closes and delayed or provisional data
 
@@ -197,6 +198,8 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 
 不需要事先装 Python：安装脚本会用 uv 自动装一个独立的 Python 3.12，然后打开 <http://127.0.0.1:8787>。
 
+运行引擎测试：`python3 tests/test_engine.py`（如果安装了 `php`，会同时校验 Python 与 PHP 的规则一致性）。
+
 **Docker：**
 
 ```bash
@@ -221,6 +224,7 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=<你的长口
 - **从 GitHub 自动更新**：每 6 小时检查一次本仓库的最新 Release，也可以点页面底部的「检查更新」。有新版本时页面顶部会提示。用一行命令安装的版本可以一键更新，也可以自动安装（设置 →「自动安装新版本」，默认开启）。更新后程序自动重启，数据、Key 和设置都会保留。Docker 部署请重新 build 镜像；PHP 部署请重新上传 `webapp/` 目录（保留 `data/` 和 `config.php`）。
 - **数据留在本地**：API Key 只存在你自己运行的服务器上，界面里会打码，只发给你选的 AI 提供商。
 - **管理员口令**：没设口令时，只有本机浏览器能改设置。只要对外开放（局域网、反向代理、ngrok / Cloudflare 隧道），就必须设置 `SPX_ADMIN_TOKEN`（Python / Docker）或 `ADMIN_TOKEN`（PHP）。Level、事件和 AI 记录这些只读页面仍然公开可看。
+- **常用环境变量 / 启动参数**：`install.sh` 与 `server.py` 支持 `SPX_PORT`（默认 `8787`）、`SPX_DIR`（安装目录）、`SPX_DATA_DIR`（数据目录）、`SPX_ADMIN_TOKEN` 以及 `--no-scheduler`。
 
 ### 常见问题：能不能直接「登录」ChatGPT / Gemini / Claude 账号，或者同步各个 AI 的聊天记录？
 
@@ -272,8 +276,8 @@ Prompt 本身只定义监控逻辑；上面的网页版负责抓取行情、定�
 
 建议只在美国股市交易日运行：
 
-- Toronto 时间 **10:00–16:00 每小时扫描**
-- Toronto 时间 **17:00 使用可靠收盘数据复核**
+- 美国东部时间（`America/New_York` / ET）**10:00–16:00 每小时扫描**
+- 美国东部时间（`America/New_York` / ET）**17:00 使用可靠收盘数据复核**
 - 跳过美国市场假日
 - 提前收盘时单独处理，不要假设正常收盘时间
 - 所有数据都要标注美国东部时间、实际数据日期和报价延迟

@@ -120,7 +120,7 @@ def alert_text(snap, events, lang="zh"):
         f"Action: {snap['action_text'][lang]}",
         "Trigger: " + " | ".join(e[lang] for e in events),
         f"SPX {f(spx['latest'])} ({f(spx['chg_pct'])}%) · R {f(ts['r'], 3)} · Spread {f(ts['spread'])} · "
-        f"倒挂 {ts['inversion_streak']} 日",
+        + (f"倒挂 {ts['inversion_streak']} 日" if lang == "zh" else f"inversion {ts['inversion_streak']}d"),
     ]
     if snap.get("vvix"):
         lines.append(f"VVIX {f(snap['vvix']['latest'])} ({f(snap['vvix']['chg_pct'])}%, 3d {f(snap['vvix']['trend3_pct'])}%)")

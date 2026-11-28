@@ -106,7 +106,7 @@ function spx_alert_text(array $s, array $events, string $lang): string {
     $ts = $s['term_structure']; $spx = $s['spx'];
     $lines = ["【{$s['level_text'][$lang]}】", "Action: {$s['action_text'][$lang]}",
         'Trigger: ' . implode(' | ', array_map(fn($e) => $e[$lang], $events)),
-        'SPX ' . spx_fmt($spx['latest']) . ' (' . spx_fmt($spx['chg_pct']) . '%) · R ' . spx_fmt($ts['r'], 3) . ' · Spread ' . spx_fmt($ts['spread']) . " · 倒挂 {$ts['inversion_streak']} 日"];
+        'SPX ' . spx_fmt($spx['latest']) . ' (' . spx_fmt($spx['chg_pct']) . '%) · R ' . spx_fmt($ts['r'], 3) . ' · Spread ' . spx_fmt($ts['spread']) . ($lang === 'zh' ? " · 倒挂 {$ts['inversion_streak']} 日" : " · inversion {$ts['inversion_streak']}d")];
     if ($s['vvix']) $lines[] = 'VVIX ' . spx_fmt($s['vvix']['latest']) . ' (' . spx_fmt($s['vvix']['chg_pct']) . '%, 3d ' . spx_fmt($s['vvix']['trend3_pct']) . '%)';
     if ($s['dxy']) $lines[] = 'DXY ' . spx_fmt($s['dxy']['latest'], 3) . ' (' . spx_fmt($s['dxy']['chg_pct']) . '%, 3d ' . spx_fmt($s['dxy']['trend3_pct']) . '%, 5d ' . spx_fmt($s['dxy']['trend5_pct']) . '%)';
     $lines[] = "{$s['confirmation']} · {$s['generated_at']} ET · Yahoo Finance";
