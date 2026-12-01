@@ -46,7 +46,7 @@ def _tidy(v):
 
 
 def user_prompt(snapshot: dict, events: list, language: str) -> str:
-    slim = _tidy({k: v for k, v in snapshot.items() if k not in ("sources",)})
+    slim = _tidy({k: v for k, v in snapshot.items() if k not in ("sources", "chart")})
     for k in ("term_structure", "spx"):
         if isinstance(slim.get(k), dict):
             slim[k] = {kk: vv for kk, vv in slim[k].items() if kk != "history"}

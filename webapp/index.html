@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SPX Bottom Monitor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="spx-chart.css">
 <style>
 :root{
   --bg:#f6f7f9;--panel:#fff;--ink:#14171f;--muted:#5d6675;--line:#e3e6ec;--soft:#f0f2f5;
@@ -67,6 +69,26 @@ svg.spark{width:100%;height:120px;display:block}
 table.ver{width:100%;border-collapse:collapse;font-size:13px}
 table.ver td,table.ver th{text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)}
 .tw{overflow-x:auto}
+.history-summary{cursor:pointer;font-size:15px;font-weight:650}
+.history-status{margin:8px 0;color:var(--muted);font-size:13px}
+.history-status[hidden]{display:none}
+.history-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.history-table th,.history-table td{padding:8px 6px;text-align:left;border-bottom:1px solid var(--line)}
+.history-table th{color:var(--muted);font-weight:600}
+.history-table tr:last-child td{border-bottom:0}
+.history-table time{white-space:nowrap}
+.history-table tr[aria-current="true"]{background:var(--soft)}
+.history-table tr[aria-current="true"] td:first-child{box-shadow:inset 3px 0 var(--accent)}
+.history-date{font-size:inherit;font-variant-numeric:inherit}
+.history-level{font-weight:700;white-space:nowrap}
+.history-level.l1{color:var(--l1)}.history-level.l2{color:var(--l2)}.history-level.l3{color:var(--l3)}
+.history-level-button{min-width:34px;min-height:30px;padding:3px 7px;border-color:currentColor;font-size:inherit}
+.history-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.history-nav label{display:flex;align-items:center;gap:8px;margin:0}
+.history-nav select{width:auto;padding:5px 8px}
+.history-nav button{padding:5px 9px}
+.history-nav button:disabled{cursor:default}
+.history-pages{display:flex;align-items:center;gap:8px}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);width:min(560px,calc(100vw - 32px));padding:18px}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 3px}
@@ -81,7 +103,22 @@ footer a{color:var(--accent)}
 .linkbtn{border:0;background:none;padding:0;color:var(--accent);font-size:12px;cursor:pointer;text-decoration:underline}
 .upd{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;border-color:var(--accent)}
 .upd[hidden]{display:none}
+#dlg{width:min(650px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+.settings-nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 15px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.settings-nav button{padding:6px 9px;font-size:13px}
+.settings-nav button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);background:var(--soft);font-weight:650}
+.settings-pane h3{font-size:15px;margin:0 0 6px}
+.settings-pane p{margin:7px 0}
+.settings-pane a{color:var(--accent)}
+.settings-box{padding:10px 12px;border:1px solid var(--line);border-radius:9px;margin:12px 0}
+.settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.settings-check{display:flex;align-items:center;gap:6px;color:var(--ink)}
+.settings-feedback{min-height:1.25em;margin-top:6px;overflow-wrap:anywhere}
+.settings-foot{justify-content:flex-end;margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+.settings-pane .row>div{min-width:0}
+[hidden]{display:none!important}
 @media (max-width:720px){.two,.hero{grid-template-columns:1fr}.lvtxt{font-size:20px}}
+@media (max-width:430px){#dlg .row{grid-template-columns:1fr}.settings-nav button{font-size:12px}}
 </style>
 </head>
 <body>
@@ -96,13 +133,52 @@ footer a{color:var(--accent)}
     <button id="bTheme" title="Light / dark">☾</button>
     <button id="bRefresh">↻ <span data-i="refresh">刷新</span></button>
     <button id="bScan"><span data-i="scan">立即扫描</span></button>
+    <button id="bSignIn" data-i="signIn" hidden>管理员登录</button>
     <button id="bSettings">⚙ <span data-i="settings">设置</span></button>
   </div>
 </header>
 
 <section class="panel upd" id="upd" hidden></section>
 
+<section class="panel" id="operatorLock" hidden>
+  <h2 data-i="protectedData">此监控的市场数据受保护</h2>
+  <p class="hint" data-i="protectedHint">请使用管理员账号登录查看。</p>
+  <button type="button" class="primary" id="bUnlock" data-i="signIn">管理员登录</button>
+</section>
+
+<div id="dashboardData">
 <section class="panel hero" id="hero"><div><div class="lvnum">Loading…</div><div class="lvtxt">—</div></div></section>
+
+<section class="panel" aria-labelledby="spxChartTitle">
+  <h2 id="spxChartTitle" data-i="spxChartTitle">SPX 日 K 与 Level 信号</h2>
+  <div id="spxChart" class="spx-chart"><p class="hint" data-i="chartLoading">正在加载日 K…</p></div>
+</section>
+
+<details class="panel" id="levelHistory" open>
+  <summary class="history-summary" data-i="historyTitle">每日 Level 历史</summary>
+  <p class="history-status" id="historyStatus" aria-live="polite" hidden></p>
+  <div class="tw">
+    <table class="history-table">
+      <thead><tr>
+        <th scope="col" data-i="historyDate">交易日 (ET)</th>
+        <th scope="col">Level</th>
+        <th scope="col" data-i="action">动作</th>
+        <th scope="col" data-i="historySource">来源</th>
+      </tr></thead>
+      <tbody id="historyRows"></tbody>
+    </table>
+  </div>
+  <div class="history-nav">
+    <label><span data-i="historyRowsPerPage">每页行数</span>
+      <select id="historyPageSize"><option>5</option><option selected>10</option><option>15</option></select>
+    </label>
+    <div class="history-pages">
+      <button type="button" id="historyPrev" data-i="historyPrev" disabled>上一页</button>
+      <span class="hint" id="historyPage" aria-live="polite"></span>
+      <button type="button" id="historyNext" data-i="historyNext" disabled>下一页</button>
+    </div>
+  </div>
+</details>
 
 <section class="panel">
   <h2 data-i="market">市场数据</h2>
@@ -120,10 +196,7 @@ footer a{color:var(--accent)}
   <section class="panel"><h2 data-i="neg">风险信号</h2><ul class="sig" id="neg"></ul></section>
 </div>
 
-<div class="two">
-  <section class="panel"><h2>R = VIX / VIX3M <span class="hint" data-i="closes60">（近 60 个收盘）</span></h2><div id="rchart"></div></section>
-  <section class="panel"><h2>SPX <span class="hint" data-i="closes60">（近 60 个收盘）</span></h2><div id="schart"></div></section>
-</div>
+<section class="panel"><h2>R = VIX / VIX3M <span class="hint" data-i="closes60">（近 60 个收盘）</span></h2><div id="rchart"></div></section>
 
 <section class="panel">
   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -137,9 +210,10 @@ footer a{color:var(--accent)}
   <section class="panel"><h2 data-i="events">事件记录（去重后）</h2><ul class="ev" id="events"></ul></section>
   <section class="panel"><h2 data-i="verify">数据核验</h2><div class="tw"><table class="ver" id="ver"></table></div><div id="errs" class="err"></div></section>
 </div>
+</div>
 
 <footer>
-  <div data-i="disclaimer">规则引擎的结论只是条件式证据，不是投资建议；系统不会自动交易，所有决定由你自己做。数据来自 Yahoo Finance，可能延迟。</div>
+  <div data-i="disclaimer">规则引擎提供条件式评级。系统不会自动交易，行情可能延迟。</div>
   <div class="copy">
     <span data-i="copyright">© 2026 TuoLaji（GitHub @tuolaji996）版权所有。</span><br>
     <a href="https://github.com/tuolaji996/spx-vix-bottom-monitor" target="_blank" rel="noopener">GitHub</a>
@@ -150,8 +224,17 @@ footer a{color:var(--accent)}
 </div>
 
 <dialog id="dlg">
-  <form method="dialog" id="fSettings">
-    <h2 style="margin:0 0 6px;font-size:17px" data-i="settings">设置</h2>
+  <form method="dialog" id="fSettings" novalidate>
+    <h2 id="settingsTitle" style="margin:0 0 6px;font-size:17px" data-i="settings">设置</h2>
+    <nav class="settings-nav" id="settingsNav" aria-labelledby="settingsTitle">
+      <button type="button" data-pane-link="monitor" aria-controls="settingsMonitor" aria-pressed="true" data-i="settingsMonitor">监控</button>
+      <button type="button" data-pane-link="account" aria-controls="settingsAccount" aria-pressed="false" data-i="settingsAccount">账号与 API</button>
+      <button type="button" data-pane-link="source" aria-controls="settingsSource" aria-pressed="false" data-i="settingsSource">数据源</button>
+      <button type="button" data-pane-link="backup" aria-controls="settingsBackup" aria-pressed="false" data-i="settingsBackup">备份</button>
+      <button type="button" data-pane-link="updates" aria-controls="settingsUpdates" aria-pressed="false" data-i="settingsUpdates">更新</button>
+    </nav>
+    <section class="settings-pane" id="settingsMonitor" data-pane="monitor">
+    <h3 data-i="settingsMonitor">监控</h3>
     <div class="hint" data-i="keynote">API Key 只保存在你自己部署的服务器 data/ 目录里，不会发到别处（只发给你选的 AI 提供商）。</div>
     <label data-i="provider">AI 提供商</label>
     <select name="provider">
@@ -162,7 +245,8 @@ footer a{color:var(--accent)}
       <option value="compatible">OpenAI-compatible（Ollama / DeepSeek / OpenRouter …）</option>
     </select>
     <label>API Key</label><input name="api_key" type="password" autocomplete="off" placeholder="sk-…">
-    <div class="hint">换 AI 提供商或 Base URL 时，旧 Key 会被清除，需要重新填写。 / Changing provider or Base URL clears the saved key; enter it again.</div>
+    <div class="hint" data-i="aiKeyChange">更换 AI 提供商或 Base URL 时，需要重新填写 Key。</div>
+    <p><a href="AI-SETUP.md" target="_blank" rel="noopener" data-i="aiGuide">AI 配置指南与提示词</a></p>
     <div class="row">
       <div><label data-i="model">模型</label><input name="model" placeholder=""></div>
       <div><label>Base URL <span class="hint">(compatible)</span></label><input name="base_url" placeholder="http://localhost:11434/v1"></div>
@@ -171,9 +255,11 @@ footer a{color:var(--accent)}
       <div><label data-i="lang">AI 输出语言</label><select name="language"><option value="zh">中文</option><option value="en">English</option></select></div>
       <div><label>&nbsp;</label><label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" name="ai_on_alert"> <span data-i="aionalert">新告警时自动生成 AI 分析</span></label></div>
     </div>
-    <label id="autoRow" style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" name="auto_update"> <span data-i="autoupd">自动安装新版本（只从官方 GitHub 仓库下载）</span></label>
     <label data-i="webhook">告警推送 Webhook（Discord / Slack / Telegram Bot URL，可选）</label>
     <div style="display:flex;gap:6px"><input name="webhook_url" placeholder="https://discord.com/api/webhooks/…"><button type="button" id="bHook" data-i="test">测试</button></div>
+    <label for="historyRetentionDays" data-i="historyRetention">Level 历史保留天数</label>
+    <input id="historyRetentionDays" name="history_retention_days" type="number" min="1" max="365" step="1" value="180" required aria-describedby="historyRetentionHint">
+    <div id="historyRetentionHint" class="hint" data-i="historyRetentionHint">按美东日历日计算。超过期限的扫描记录会删除。</div>
     <label data-i="zoneset">观察区间（基准 2026-11-09，市场结构变了请更新）</label>
     <div class="row zrow">
       <div><span class="hint">A low</span><input name="z_a_low" inputmode="decimal"></div><div><span class="hint">A high</span><input name="z_a_high" inputmode="decimal"></div>
@@ -181,25 +267,157 @@ footer a{color:var(--accent)}
       <div><span class="hint">Invalidation / 失效线</span><input name="z_invalidation" inputmode="decimal"></div><div><span class="hint">Reference low / 参考低点</span><input name="z_reference_low" inputmode="decimal"></div>
       <div><span class="hint">D low</span><input name="z_d_low" inputmode="decimal"></div><div><span class="hint">D high</span><input name="z_d_high" inputmode="decimal"></div>
     </div>
-    <label data-i="admin">管理员口令（服务器设置了 SPX_ADMIN_TOKEN / ADMIN_TOKEN 时需要）</label>
-    <input name="admin" type="password" autocomplete="off">
-    <div id="sErr" class="err"></div>
-    <div class="btns" style="justify-content:flex-end;margin-top:14px">
-      <button value="cancel" formnovalidate data-i="cancel">取消</button>
+    </section>
+    <section class="settings-pane" id="settingsAccount" data-pane="account" hidden>
+      <h3 data-i="settingsAccount">账号与 API</h3>
+      <p class="hint" data-i="adminSetupHint">仅在本机访问时可选设管理员。公网部署建议使用 HTTPS，并先在服务器设置管理员令牌。</p>
+      <p id="accountState" class="hint"></p>
+      <div class="row">
+        <div><label for="accountName" data-i="adminUser">管理员用户名</label><input id="accountName" name="admin_username" maxlength="64" autocomplete="off"></div>
+        <div><label for="accountPass" data-i="newPassword">新密码</label><input id="accountPass" name="admin_password" type="password" maxlength="1024" autocomplete="new-password"></div>
+      </div>
+      <p class="hint" data-i="passwordHint">密码至少 12 个字符。留空会保留原密码。</p>
+      <label class="settings-check" id="removeAdminRow" hidden><input type="checkbox" name="remove_admin"><span data-i="removeAdmin">移除管理员账号</span></label>
+      <label for="apiAccess" data-i="apiMode">市场数据 API 访问</label>
+      <select id="apiAccess" name="api_access">
+        <option value="open" data-i="apiOpen">公开</option>
+        <option value="admin" data-i="apiAdmin">仅管理员</option>
+      </select>
+      <p class="hint" data-i="apiModeHint">仅管理员模式同时保护仪表盘和市场数据 API。</p>
+      <div class="settings-actions">
+        <a href="API-FAQ.md" target="_blank" rel="noopener" data-i="apiGuide">API 使用指南与 FAQ</a>
+        <button type="button" id="bAccountAuth" data-i="signIn">管理员登录</button>
+      </div>
+    </section>
+    <section class="settings-pane" id="settingsSource" data-pane="source" hidden>
+      <h3 data-i="settingsSource">数据源</h3>
+      <label for="marketProvider" data-i="marketProvider">行情数据源</label>
+      <select id="marketProvider" name="market_provider">
+        <option value="yahoo">Yahoo Finance</option>
+        <option value="schwab">Charles Schwab</option>
+      </select>
+      <p class="hint" data-i="sourceHint">Schwab 无法提供某个指标时，会使用 Yahoo Finance 并标明来源。</p>
+      <p id="schwabStatus" class="hint" aria-live="polite"></p>
+      <details class="settings-box" id="schwabSetup">
+        <summary data-i="schwabSetup">连接 Charles Schwab</summary>
+        <p class="hint" data-i="schwabGuide">输入获批应用的凭证，前往 Schwab 授权，再粘贴浏览器地址栏中的完整回调网址。</p>
+        <div class="row">
+          <div><label for="schwabId">Schwab App Key</label><input id="schwabId" maxlength="128" autocomplete="off"></div>
+          <div><label for="schwabSecret">Schwab App Secret</label><input id="schwabSecret" type="password" maxlength="256" autocomplete="off"></div>
+        </div>
+        <label for="schwabRedirect" data-i="schwabRedirect">注册的 HTTPS 回调网址</label>
+        <input id="schwabRedirect" type="url" maxlength="255" autocomplete="off" placeholder="https://127.0.0.1">
+        <details class="settings-box">
+          <summary data-i="schwabSymbols">Schwab 指标代码</summary>
+          <p class="hint" data-i="schwabSymbolHint">只填写获授权的对应指数代码。留空使用 Yahoo Finance。</p>
+          <div class="row">
+            <div><label for="schwab-spx">SPX</label><input id="schwab-spx" data-schwab-symbol="spx" maxlength="32" value="$SPX"></div>
+            <div><label for="schwab-vix">VIX</label><input id="schwab-vix" data-schwab-symbol="vix" maxlength="32" value="$VIX"></div>
+            <div><label for="schwab-vix3m">VIX3M</label><input id="schwab-vix3m" data-schwab-symbol="vix3m" maxlength="32"></div>
+            <div><label for="schwab-vvix">VVIX</label><input id="schwab-vvix" data-schwab-symbol="vvix" maxlength="32"></div>
+            <div><label for="schwab-dxy">DXY</label><input id="schwab-dxy" data-schwab-symbol="dxy" maxlength="32"></div>
+          </div>
+        </details>
+        <div class="settings-actions">
+          <button type="button" id="bSchwabBegin" data-i="schwabBegin">准备 Schwab 登录</button>
+          <a id="schwabLogin" target="_blank" rel="noopener noreferrer" data-i="schwabLogin" hidden>打开 Schwab 登录页</a>
+          <button type="button" id="bSchwabDisconnect" data-i="schwabDisconnect" hidden>断开 Schwab</button>
+        </div>
+        <div id="schwabCallbackRow" hidden>
+          <label for="schwabCallback" data-i="schwabCallback">授权后粘贴完整回调网址</label>
+          <input id="schwabCallback" type="url" maxlength="4096" autocomplete="off">
+          <button type="button" id="bSchwabComplete" data-i="schwabComplete">完成连接</button>
+        </div>
+        <p id="schwabFeedback" class="settings-feedback hint" aria-live="polite"></p>
+      </details>
+      <div id="dataCoverage" class="hint"></div>
+    </section>
+    <section class="settings-pane" id="settingsBackup" data-pane="backup" hidden>
+      <h3 data-i="settingsBackup">备份</h3>
+      <p class="hint" data-i="backupHint">下载可用行情和 Level 记录。回放与实际扫描分别标记，范围按美东日期计算。</p>
+      <div class="row">
+        <div><label for="backupKind" data-i="backupContent">下载内容</label>
+          <select id="backupKind">
+            <option value="both" data-i="backupBoth">行情和 Level 历史</option>
+            <option value="raw" data-i="backupRaw">原始行情</option>
+            <option value="levels" data-i="backupLevels">Level 历史</option>
+          </select>
+        </div>
+        <div><label for="backupFormat" data-i="backupFormat">下载格式</label>
+          <select id="backupFormat"><option value="csv">CSV</option><option value="zip" selected>ZIP</option><option value="tar.gz">TAR.GZ</option></select>
+        </div>
+      </div>
+      <label for="backupMode" data-i="backupPeriod">日期范围</label>
+      <select id="backupMode">
+        <option value="days" data-i="backupRecent">最近 N 个日历日</option>
+        <option value="range" data-i="backupRange">指定日期</option>
+      </select>
+      <div id="backupDaysRow"><label for="backupDays" data-i="backupDays">天数（1–365）</label><input id="backupDays" type="number" value="30" min="1" max="365" step="1" required></div>
+      <div id="backupRangeRow" class="row" hidden>
+        <div><label for="backupStart" data-i="backupStart">起始日期</label><input id="backupStart" type="date"></div>
+        <div><label for="backupEnd" data-i="backupEnd">结束日期</label><input id="backupEnd" type="date"></div>
+      </div>
+      <div class="settings-actions"><button type="button" class="primary" id="bBackup" data-i="backupDownload">下载备份</button></div>
+      <p class="settings-feedback hint" id="backupFeedback" aria-live="polite"></p>
+    </section>
+    <section class="settings-pane" id="settingsUpdates" data-pane="updates" hidden>
+      <h3 data-i="settingsUpdates">更新</h3>
+      <label class="settings-check"><input type="checkbox" name="auto_check"><span data-i="autoCheck">自动检查 GitHub 新版本</span></label>
+      <div id="autoRow">
+        <label class="settings-check"><input type="checkbox" name="auto_update"><span data-i="autoupd">自动安装新版本</span></label>
+        <label for="updateTime" data-i="updateAt">每日更新时间（美东）</label>
+        <input id="updateTime" name="update_time" type="time" step="60" value="03:00">
+      </div>
+      <p class="hint" id="updateAvailability" aria-live="polite"></p>
+      <div class="settings-actions">
+        <button type="button" id="bSettingsCheck" data-i="checkupd">检查更新</button>
+        <button type="button" class="primary" id="bSettingsUpdate" data-i="updnow" hidden>立即更新</button>
+      </div>
+    </section>
+    <div id="sErr" class="err" aria-live="polite"></div>
+    <div class="btns settings-foot">
+      <button type="button" value="cancel" data-i="cancel">取消</button>
       <button class="primary" id="bSave" value="save" data-i="save">保存</button>
     </div>
   </form>
 </dialog>
 
+<dialog id="authDialog" aria-labelledby="authTitle">
+  <form method="dialog" id="authForm">
+    <h2 id="authTitle" data-i="signIn">管理员登录</h2>
+    <p class="hint" data-i="loginHint">使用管理员账号，或首次设置时使用服务器管理员令牌。</p>
+    <label for="loginUser" data-i="adminUser">管理员用户名</label>
+    <input id="loginUser" name="username" autocomplete="username" maxlength="64">
+    <label for="loginPassword" data-i="password">密码</label>
+    <input id="loginPassword" type="password" name="password" autocomplete="current-password" maxlength="1024">
+    <details class="settings-box" id="loginTokenBox">
+      <summary data-i="bootstrapToken">服务器管理员令牌</summary>
+      <label for="loginToken" data-i="bootstrapToken">服务器管理员令牌</label>
+      <input id="loginToken" type="password" name="token" autocomplete="off">
+    </details>
+    <div class="err" id="authError" aria-live="polite"></div>
+    <div class="btns settings-foot">
+      <button type="button" value="cancel" data-i="cancel">取消</button>
+      <button type="submit" class="primary" value="signIn" data-i="signIn">管理员登录</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="spx-chart.js"></script>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
 const API = a => "api.php?action=" + a;
 const store = {get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 let LANG = store.get("lang") || "zh", SNAP = null, SETTINGS = null, DEFAULTS = {};
+let identity = {token:store.get("admin") || "", user:"", password:""};
+try {localStorage.removeItem("admin");} catch(e){}
+let afterSignIn = null;
 const T = {
   zh:{refresh:"刷新",scan:"立即扫描",settings:"设置",market:"市场数据",zones:"SPX 观察区间（条件式，不是保证支撑）",pos:"支持底部的信号",neg:"风险信号",closes60:"（近 60 个收盘）",ai:"AI 分析",runai:"生成 AI 分析",events:"事件记录（去重后）",verify:"数据核验",
-      disclaimer:"规则引擎的结论只是条件式证据，不是投资建议；系统不会自动交易，所有决定由你自己做。数据来自 Yahoo Finance，可能延迟。",
+      spxChartTitle:"SPX 日 K 与 Level 信号",chartLoading:"正在加载日 K…",historyTitle:"每日 Level 历史",historyDate:"交易日 (ET)",historySource:"来源",historyRowsPerPage:"每页行数",historyPrev:"上一页",historyNext:"下一页",historyPage:"第 {page} / {total} 页",historyReplay:"收盘回放",historyRecorded:"实际扫描",historyEmpty:"暂无可用的 Level 记录。",historyStale:"刷新失败，显示上次取得的记录。",historyUnavailable:"暂时无法读取实际扫描记录。",historyRetention:"Level 历史保留天数",historyRetentionHint:"按美东日历日计算。超过期限的扫描记录会删除。",historyActions:{add:"考虑少量加仓",wait:"继续等待",suspend:"暂停加仓"},
+      historySelectDate:"查看 {date} 的日 K",historySelectLevel:"查看 {date} 的 Level {level} 日 K",
+      disclaimer:"规则引擎提供条件式评级。系统不会自动交易，行情可能延迟。",
       keynote:"API Key 只保存在你自己部署的服务器 data/ 目录里，只会发给你选的 AI 提供商。",provider:"AI 提供商",model:"模型",lang:"AI 输出语言",aionalert:"新告警时自动生成 AI 分析",webhook:"告警推送 Webhook（Discord / Slack / Telegram Bot URL，可选）",test:"测试",
       zoneset:"观察区间（基准 2026-11-09，市场结构变了请更新）",admin:"管理员口令（服务器设置了 SPX_ADMIN_TOKEN / ADMIN_TOKEN 时需要）",cancel:"取消",save:"保存",
       action:"动作",streak:"倒挂天数",session:"美股时段",updated:"更新",noai:"未配置 AI。点 ⚙ 设置，填入 Claude / OpenAI / Gemini 的 API Key，或本地 Ollama。",noev:"暂无新事件（没有新信号时系统保持安静）。",
@@ -209,7 +427,9 @@ const T = {
       ver:"版本",checkupd:"检查更新",uptodate:"已是最新版本",newver:"有新版本 {v} 可用（当前 {c}）",updnow:"立即更新",notes:"更新内容",updating:"正在下载更新并重启…",updone:"已更新到 {v}，正在刷新页面…",updfail:"更新失败",
       dockerupd:"Docker 部署：重新 build 镜像并重启容器即可更新。",phpupd:"PHP 部署：下载新版本后覆盖上传 webapp/ 目录（data 目录和 config.php 保留）。",autoupd:"自动安装新版本（只从官方 GitHub 仓库下载）",aiready:"已配置 AI，点「生成 AI 分析」开始。",upstream:"这是 AI 服务商（或中转站）自己返回的错误，不是本程序或 Key 格式的问题。请稍后重试、换个模型，或联系服务商。",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
   en:{refresh:"Refresh",scan:"Scan now",settings:"Settings",market:"Market data",zones:"SPX observation zones (conditional, not guaranteed support)",pos:"Bottom-supporting signals",neg:"Risk signals",closes60:"(last 60 closes)",ai:"AI analysis",runai:"Run AI analysis",events:"Event log (deduplicated)",verify:"Data verification",
-      disclaimer:"Rule-engine output is conditional evidence, not investment advice. Nothing trades automatically; every decision is yours. Yahoo Finance data may be delayed.",
+      spxChartTitle:"SPX daily candles and Level signals",chartLoading:"Loading daily candles…",historyTitle:"Daily Level history",historyDate:"Session (ET)",historySource:"Source",historyRowsPerPage:"Rows per page",historyPrev:"Previous",historyNext:"Next",historyPage:"Page {page} of {total}",historyReplay:"Close replay",historyRecorded:"Recorded scan",historyEmpty:"No Level history available.",historyStale:"Refresh failed. Showing the last loaded records.",historyUnavailable:"Recorded scans are temporarily unavailable.",historyRetention:"Days to keep Level history",historyRetentionHint:"Counted in Eastern Time calendar days. Older scan records expire.",historyActions:{add:"Consider a small addition",wait:"Continue waiting",suspend:"Suspend accumulation"},
+      historySelectDate:"Show candle for {date}",historySelectLevel:"Show Level {level} candle for {date}",
+      disclaimer:"The rule engine provides conditional assessments. The monitor never trades automatically. Market data may be delayed.",
       keynote:"Your API key is stored only in the data/ folder of the server you deployed, and is sent only to the AI provider you pick.",provider:"AI provider",model:"Model",lang:"AI output language",aionalert:"Run AI automatically on new alerts",webhook:"Alert webhook (Discord / Slack / Telegram bot URL, optional)",test:"Test",
       zoneset:"Observation zones (from 2026-11-09 — update when structure changes)",admin:"Admin token (if the server sets SPX_ADMIN_TOKEN / ADMIN_TOKEN)",cancel:"Cancel",save:"Save",
       action:"Action",streak:"Inversion days",session:"US session",updated:"Updated",noai:"No AI configured. Open ⚙ Settings and add a Claude / OpenAI / Gemini key, or a local Ollama endpoint.",noev:"No new events yet (the monitor stays silent without a new signal).",
@@ -219,6 +439,56 @@ const T = {
       ver:"Version",checkupd:"Check for updates",uptodate:"You're on the latest version",newver:"Version {v} is available (you have {c})",updnow:"Update now",notes:"What's new",updating:"Downloading the update and restarting…",updone:"Updated to {v}, reloading…",updfail:"Update failed",
       dockerupd:"Docker: rebuild the image and restart the container to update.",phpupd:"PHP hosting: download the new version and re-upload the webapp/ folder (keep data/ and config.php).",autoupd:"Install new versions automatically (only from the official GitHub repository)",aiready:"AI is configured. Click “Run AI analysis” to start.",upstream:"This error came from the AI provider (or relay) itself, not from this app or your key format. Retry later, try another model, or contact the provider.",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
 };
+Object.assign(T.zh, {
+  settingsMonitor:"监控", settingsAccount:"账号与 API", settingsSource:"数据源", settingsBackup:"备份", settingsUpdates:"更新",
+  aiKeyChange:"更换 AI 提供商或 Base URL 时，需要重新填写 Key。", aiGuide:"AI 配置指南与提示词",
+  signIn:"管理员登录", signOut:"退出登录", protectedData:"市场数据受保护", protectedHint:"请使用管理员账号登录查看。",
+  adminSetupHint:"本机访问可选设管理员。公网部署建议使用 HTTPS，并先在服务器配置管理员令牌。",
+  adminUser:"管理员用户名", newPassword:"新密码", password:"密码", passwordHint:"密码至少 12 个字符。留空会保留原密码。",
+  removeAdmin:"移除管理员账号", accountPresent:"已配置管理员账号。", accountAbsent:"尚未配置管理员账号。",
+  apiMode:"市场数据 API 访问", apiOpen:"公开", apiAdmin:"仅管理员", apiModeHint:"仅管理员模式同时保护仪表盘和市场数据 API。",
+  apiGuide:"API 使用指南与 FAQ", loginHint:"使用管理员账号，或首次设置时使用服务器管理员令牌。", bootstrapToken:"服务器管理员令牌",
+  credentialsNeeded:"请输入用户名和密码，或服务器令牌。",
+  marketProvider:"行情数据源", sourceHint:"Schwab 无法提供某个指标时，会使用 Yahoo Finance 并标明来源。",
+  schwabSetup:"连接 Charles Schwab", schwabGuide:"输入获批应用的凭证，前往 Schwab 授权，再粘贴浏览器地址栏中的完整回调网址。",
+  schwabRedirect:"注册的 HTTPS 回调网址", schwabSymbols:"Schwab 指标代码", schwabSymbolHint:"只填写获授权的对应指数代码。留空使用 Yahoo Finance。",
+  schwabBegin:"准备 Schwab 登录", schwabLogin:"打开 Schwab 登录页", schwabDisconnect:"断开 Schwab", schwabCallback:"授权后粘贴完整回调网址",
+  schwabComplete:"完成连接", schwabConnected:"已连接 Schwab。", schwabDisconnected:"尚未连接 Schwab。", schwabExpired:"Schwab 需要重新连接。", coverage:"最近行情来源",
+  schwabReady:"打开 Schwab 登录页，授权后返回这里完成连接。", schwabLinked:"连接成功，正在刷新数据源。",
+  backupHint:"下载可用行情和 Level 记录。回放与实际扫描分别标记，范围按美东日期计算。",
+  backupContent:"下载内容", backupBoth:"行情和 Level 历史", backupRaw:"原始行情", backupLevels:"Level 历史", backupFormat:"下载格式",
+  backupPeriod:"日期范围", backupRecent:"最近 N 个日历日", backupRange:"指定日期", backupDays:"天数（1–365）",
+  backupStart:"起始日期", backupEnd:"结束日期", backupDownload:"下载备份", backupWorking:"正在准备文件…", backupDone:"已开始下载。",
+  backupInvalidRange:"请选择有效的起止日期，结束日期不可早于起始日期。",
+  autoCheck:"自动检查 GitHub 新版本", updateAt:"每日更新时间（美东）", updatesChecking:"正在检查新版本…",
+  updatesReady:"有可用更新。", updatesDisabled:"自动检查已关闭。仍可手动检查。",
+  missing:"缺失", sourceColumn:"来源", fallbackSource:"备用", unavailable:"不可用", lightDark:"切换明暗主题"
+});
+Object.assign(T.en, {
+  settingsMonitor:"Monitoring", settingsAccount:"Account & API", settingsSource:"Data source", settingsBackup:"Backup", settingsUpdates:"Updates",
+  aiKeyChange:"Enter a new key when changing the AI provider or Base URL.", aiGuide:"AI setup guide and prompt",
+  signIn:"Administrator sign-in", signOut:"Sign out", protectedData:"Market data is protected", protectedHint:"Sign in as administrator to view this dashboard.",
+  adminSetupHint:"An administrator is optional on localhost. On a public server, use HTTPS and configure a server admin token for first-time setup.",
+  adminUser:"Administrator username", newPassword:"New password", password:"Password", passwordHint:"Use at least 12 characters. Leave blank to keep the current password.",
+  removeAdmin:"Remove the administrator account", accountPresent:"An administrator account is configured.", accountAbsent:"No administrator account is configured.",
+  apiMode:"Market data API access", apiOpen:"Open", apiAdmin:"Administrator only", apiModeHint:"Administrator-only access protects both the dashboard and the market data API.",
+  apiGuide:"API guide and FAQ", loginHint:"Use your administrator account, or the server admin token for first-time setup.", bootstrapToken:"Server admin token",
+  credentialsNeeded:"Enter a username and password, or a server token.",
+  marketProvider:"Market data provider", sourceHint:"Yahoo Finance fills in when Schwab cannot provide an indicator. The source is shown for each indicator.",
+  schwabSetup:"Connect Charles Schwab", schwabGuide:"Enter credentials for an approved app. Authorize on Schwab, then paste the complete callback URL from your browser.",
+  schwabRedirect:"Registered HTTPS callback URL", schwabSymbols:"Schwab indicator symbols", schwabSymbolHint:"Use approved symbols for the exact indices. Blank fields use Yahoo Finance.",
+  schwabBegin:"Prepare Schwab sign-in", schwabLogin:"Open Schwab sign-in", schwabDisconnect:"Disconnect Schwab", schwabCallback:"Paste the full callback URL after authorizing",
+  schwabComplete:"Complete connection", schwabConnected:"Schwab is connected.", schwabDisconnected:"Schwab is disconnected.", schwabExpired:"Reconnect Schwab to renew access.", coverage:"Latest market data sources",
+  schwabReady:"Open Schwab sign-in and return here after authorizing.", schwabLinked:"Connected. Refreshing market data.",
+  backupHint:"Download available market and Level records. Replays and recorded scans are labeled separately. Date ranges use Eastern Time.",
+  backupContent:"Download contents", backupBoth:"Market data and Level history", backupRaw:"Raw market data", backupLevels:"Level history", backupFormat:"File format",
+  backupPeriod:"Date range", backupRecent:"Last N calendar days", backupRange:"Specific dates", backupDays:"Days (1–365)",
+  backupStart:"Start date", backupEnd:"End date", backupDownload:"Download backup", backupWorking:"Preparing the file…", backupDone:"Download started.",
+  backupInvalidRange:"Choose valid dates. The end date must be on or after the start.",
+  autoCheck:"Automatically check GitHub for new versions", updateAt:"Daily update time (Eastern Time)", updatesChecking:"Checking for updates…",
+  updatesReady:"An update is available.", updatesDisabled:"Automatic checks are off. You can still check manually.",
+  missing:"Missing", sourceColumn:"Source", fallbackSource:"fallback", unavailable:"Unavailable", lightDark:"Toggle light and dark theme"
+});
 const t = k => (T[LANG] && T[LANG][k]) || T.zh[k] || k;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num = (x, d=2) => x == null ? "—" : Number(x).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -226,11 +496,26 @@ const chg = x => x == null ? "" : `<span class="${x>=0?"up":"down"}">${x>=0?"+":
 const bi = s => { const p = String(s ?? "").split(" / "); return p.length === 2 ? p[LANG === "zh" ? 0 : 1] : s; };  // "中文 / English" → current language
 const fmtT = s => s ? s.replace("T"," ").slice(0,16) : "—";
 
-async function api(action, body){
-  const opt = body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"spx-monitor","X-Admin-Token":store.get("admin")||""},body:JSON.stringify(body)};
-  const r = await fetch(API(action), opt);
+function request(action, body, auth=identity){
+  const headers = {"X-Requested-With":"spx-monitor"};
+  if (auth.token) headers["X-Admin-Token"] = auth.token;
+  if (auth.user && auth.password){
+    const bytes = new TextEncoder().encode(auth.user + ":" + auth.password);
+    headers.Authorization = "Basic " + btoa(String.fromCharCode(...bytes));
+  }
+  const opt = {headers, cache:"no-store", redirect:"error"};
+  if (body !== undefined) {
+    opt.method = "POST";
+    headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  return fetch(API(action), opt);
+}
+
+async function api(action, body, auth){
+  const r = await request(action, body, auth);
   let j; try { j = await r.json(); } catch(e){ throw new Error("HTTP " + r.status); }
-  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  if (!r.ok) throw Object.assign(new Error(j.error || ("HTTP " + r.status)), {status:r.status});
   return j;
 }
 
@@ -238,6 +523,9 @@ function applyI18n(){
   document.documentElement.lang = LANG === "zh" ? "zh" : "en";
   document.querySelectorAll("[data-i]").forEach(el => el.textContent = t(el.dataset.i));
   $("#bLang").textContent = LANG === "zh" ? "EN" : "中文";
+  $("#bTheme").title = t("lightDark");
+  renderAccount();
+  renderSource();
 }
 
 function renderHero(s, lastScan, pending){
@@ -246,7 +534,7 @@ function renderHero(s, lastScan, pending){
   h.className = "panel hero l" + s.level;
   const ts = s.term_structure;
   h.innerHTML = `<div>
-      <div class="lvnum">Market Classification</div>
+      <div class="lvnum">${LANG === "zh" ? "市场评级" : "Market classification"}</div>
       <div class="lvtxt">${esc(s.level_text[LANG])}</div>
       <span class="pill">${t("action")}: ${esc(s.action_text[LANG])}</span>
       <div style="margin-top:8px">
@@ -315,10 +603,12 @@ function spark(el, pts, key, ref){
 
 function renderVerify(s){
   const names = {spx:"S&P 500",vix:"VIX",vix3m:"VIX3M",vvix:"VVIX",dxy:"DXY"};
-  const th = t("th");
+  const th = [...t("th"), t("sourceColumn")];
   $("#ver").innerHTML = `<tr>${th.map(h=>`<th>${h}</th>`).join("")}</tr>` + Object.keys(names).map(k => {
     const q = (s.quotes||{})[k];
-    return `<tr><td>${names[k]}</td><td><a href="${esc(s.sources[k])}" target="_blank" rel="noopener">${esc(q?q.symbol:"—")}</a></td><td>${q?fmtT(q.quote_time):"missing"}</td><td>${q?esc(q.last_bar_date):"—"}</td><td>${q?(q.status==="official_close"?t("official"):t("intraday")):"—"}</td></tr>`;
+    const symbol = esc(q?.symbol || "—"), source = sourceName(q);
+    const link = (s.sources||{})[k];
+    return `<tr><td>${names[k]}</td><td>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${symbol}</a>` : symbol}</td><td>${q?fmtT(q.quote_time):t("missing")}</td><td>${q?esc(q.last_bar_date):"—"}</td><td>${q?(q.status==="official_close"?t("official"):t("intraday")):"—"}</td><td>${esc(source)}</td></tr>`;
   }).join("");
   $("#errs").textContent = [...(s.errors||[]), ...(s.warnings||[])].join("\n");
 }
@@ -348,89 +638,504 @@ function renderAI(entry){
   o.innerHTML = head + (entry.error ? `<div class="err">${esc(entry.error)}</div>` + (/^HTTP 5\d\d/.test(entry.error) ? `<div class="hint">${t("upstream")}</div>` : "") : md(entry.text || ""));
 }
 
+let HISTORY = null, CHART_STALE = false, historyPage = 1, statusRequest = 0, historyChartDate = null;
+const savedPageSize = Number(store.get("levelHistoryPageSize"));
+const historyPageSize = $("#historyPageSize");
+historyPageSize.value = [5, 10, 15].includes(savedPageSize) ? savedPageSize : 10;
+const historyDetails = $("#levelHistory");
+historyDetails.open = store.get("levelHistoryOpen") !== "false";
+historyDetails.querySelector("summary").addEventListener("click", () => store.set("levelHistoryOpen", !historyDetails.open));
+const scanClock = new Intl.DateTimeFormat("en-GB", {
+  timeZone:"America/New_York", hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"
+});
+
+function renderChart(){
+  if (!SNAP && !CHART_STALE) return;
+  const recorded = new Map((HISTORY?.observations || []).map(scan => [scan.date, scan]));
+  const sessions = SNAP?.chart?.sessions || [];
+  const chart = sessions.map(bar => recorded.has(bar.date) ? {...bar, recorded:recorded.get(bar.date)} : bar);
+  window.SPXChart?.render($("#spxChart"), chart, LANG, {stale:CHART_STALE});
+}
+
+function renderHistory(){
+  const sessions = SNAP?.chart?.sessions || [];
+  const dates = new Set(sessions.map(bar => bar.date));
+  const recorded = new Map((HISTORY?.observations || []).map(scan => [scan.date, scan]));
+
+  const rows = new Map();
+  for (const bar of sessions){
+    if (bar.signal && bar.date >= (HISTORY?.cutoff || "")) rows.set(bar.date, {...bar.signal, date:bar.date});
+  }
+  for (const [date, scan] of recorded) rows.set(date, scan);
+  const ordered = Array.from(rows.values()).sort((a, b) => b.date.localeCompare(a.date));
+  const pageSize = Number(historyPageSize.value);
+  const pages = Math.max(1, Math.ceil(ordered.length / pageSize));
+  historyPage = Math.min(historyPage, pages);
+  const offset = (historyPage - 1) * pageSize;
+  $("#historyRows").innerHTML = ordered.slice(offset, offset + pageSize).map(row => {
+    const date = esc(row.date);
+    const linked = dates.has(row.date);
+    const at = row.at ? new Date(row.at) : null;
+    const time = at && Number.isFinite(at.getTime()) ? ` <time datetime="${esc(row.at)}">${scanClock.format(at)} ET</time>` : "";
+    const level = [1, 2, 3].includes(row.level) ? row.level : null;
+    const action = Object.hasOwn(t("historyActions"), row.action) ? t("historyActions")[row.action] : "—";
+    const day = linked
+      ? `<button type="button" class="linkbtn history-date" data-chart-date="${date}" aria-label="${esc(t("historySelectDate").replace("{date}", row.date))}">${date}</button>`
+      : `<time datetime="${date}">${date}</time>`;
+    const badge = level && linked
+      ? `<button type="button" class="history-level history-level-button l${level}" data-chart-date="${date}" aria-label="${esc(t("historySelectLevel").replace("{date}", row.date).replace("{level}", level))}">L${level}</button>`
+      : `<span class="history-level l${level || 0}">${level ? "L" + level : "—"}</span>`;
+    const current = linked && row.date === historyChartDate ? ' aria-current="true"' : "";
+    return `<tr data-history-date="${date}"${current}><td>${day}</td><td>${badge}</td>
+      <td>${esc(action)}</td><td>${t(recorded.has(row.date) ? "historyRecorded" : "historyReplay")}${time}</td></tr>`;
+  }).join("");
+  const messages = [];
+  if (CHART_STALE) messages.push(t("historyStale"));
+  if (HISTORY?.error) messages.push(t("historyUnavailable"));
+  if (!ordered.length) messages.push(t(SNAP || CHART_STALE ? "historyEmpty" : "chartLoading"));
+  const status = $("#historyStatus");
+  status.textContent = messages.join(" ");
+  status.hidden = !messages.length;
+  $("#historyPage").textContent = t("historyPage").replace("{page}", historyPage).replace("{total}", pages);
+  $("#historyPrev").disabled = historyPage <= 1;
+  $("#historyNext").disabled = historyPage >= pages;
+}
+
+$("#historyPrev").onclick = () => { historyPage = Math.max(1, historyPage - 1); renderHistory(); };
+$("#historyNext").onclick = () => { historyPage++; renderHistory(); };
+historyPageSize.onchange = () => {
+  store.set("levelHistoryPageSize", historyPageSize.value);
+  historyPage = 1;
+  renderHistory();
+};
+$("#historyRows").addEventListener("click", event => {
+  const button = event.target.closest("[data-chart-date]");
+  if (button && window.SPXChart?.selectDate(button.dataset.chartDate)){
+    $("#spxChartTitle").scrollIntoView({block:"start"});
+  }
+});
+$("#dashboardData").addEventListener("spx-chart-select", event => {
+  if (event.target.id !== "spxChart") return;
+  historyChartDate = event.detail?.date ?? null;
+  for (const row of $("#historyRows").querySelectorAll("[data-history-date]")){
+    if (row.dataset.historyDate === historyChartDate) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
+  }
+});
+
 async function loadStatus(){
+  const request = ++statusRequest;
   $("#bRefresh").disabled = true;
   try {
-    const j = await api("status"); SNAP = j.snapshot;
+    const j = await api("status");
+    if (request !== statusRequest) return;
+    $("#dashboardData").hidden = false;
+    $("#operatorLock").hidden = true;
+    $("#bSignIn").hidden = !j.admin_required && !signedIn();
+    SNAP = j.snapshot;
+    HISTORY = j.level_history || null;
+    CHART_STALE = false;
+    renderChart();
+    renderHistory();
     renderHero(SNAP, j.last_scan, j.pending_alerts);
     $("#sub").textContent = `SPX · VIX · VIX3M · VVIX · DXY — backend: ${j.backend}`;
     if (SNAP.ok){ renderCards(SNAP); renderZones(SNAP); renderSignals(SNAP);
-      spark($("#rchart"), SNAP.term_structure.history, "r", 1); spark($("#schart"), SNAP.spx.history, "close", SNAP.zones.invalidation); }
+      spark($("#rchart"), SNAP.term_structure.history, "r", 1); }
     renderVerify(SNAP);
-  } catch(e){ $("#hero").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
-  finally { $("#bRefresh").disabled = false; }
+    renderSource();
+  } catch(e){
+    if (request !== statusRequest) return;
+    if (e.status === 401) {
+      lockDashboard();
+      return;
+    }
+    CHART_STALE = true;
+    renderChart();
+    renderHistory();
+    $("#hero").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+  finally { if (request === statusRequest) $("#bRefresh").disabled = false; }
 }
 async function loadEvents(){
-  try { const j = await api("events");
+  const auth = identity;
+  try { const j = await api("events", undefined, auth);
+    if (auth !== identity) return;
     $("#events").innerHTML = j.events.length ? j.events.map(e => `<li><time>${fmtT(e.at)}</time><b>L${esc(e.level)}</b> ${esc(e[LANG])}</li>`).join("") : `<li class="hint">${t("noev")}</li>`;
   } catch(e){}
 }
 async function loadAI(){
-  try { const j = await api("ai_log"); renderAI(j.log[0]); } catch(e){}
+  const auth = identity;
+  try { const j = await api("ai_log", undefined, auth); if (auth === identity) renderAI(j.log[0]); } catch(e){}
 }
 async function loadSettings(){
-  const j = await api("settings"); SETTINGS = j.settings; DEFAULTS = j.default_models || {};
+  const auth = identity, j = await api("settings", undefined, auth);
+  if (auth !== identity) return SETTINGS;
+  SETTINGS = j.settings; DEFAULTS = j.default_models || {};
   const p = SETTINGS.provider; $("#aiProv").textContent = p ? `${p} · ${SETTINGS.model || DEFAULTS[p] || ""}` : "";
   loadAI();
+  return SETTINGS;
 }
+
+function signedIn(){return Boolean(identity.token || (identity.user && identity.password));}
+
+function lockDashboard(){
+  SNAP = null; HISTORY = null; SETTINGS = null; CHART_STALE = false; historyChartDate = null;
+  $("#dashboardData").hidden = true;
+  $("#operatorLock").hidden = false;
+  $("#bSignIn").hidden = false;
+  for (const k of ["hero","cards","zbar","znote","pos","neg","rchart","historyRows","events","aiOut","ver","errs","dataCoverage"]) $("#"+k).replaceChildren();
+  const chart = $("#spxChart"), replacement = chart.cloneNode();
+  chart.replaceWith(replacement);
+  window.SPXChart?.render(replacement, [], LANG);
+  renderAccount();
+}
+
+function renderAccount(){
+  $("#accountState").textContent = t(SETTINGS?.admin_account ? "accountPresent" : "accountAbsent");
+  $("#removeAdminRow").hidden = !SETTINGS?.admin_account;
+  for (const button of [$("#bSignIn"), $("#bAccountAuth")]) button.textContent = t(signedIn() ? "signOut" : "signIn");
+}
+
+function askSignIn(then=null){
+  afterSignIn = then;
+  $("#authError").textContent = "";
+  $("#authForm").reset();
+  $("#loginTokenBox").open = Boolean(identity.token);
+  if (!$("#authDialog").open) $("#authDialog").showModal();
+}
+
+async function changeIdentity(){
+  if (!signedIn()){askSignIn(); return;}
+  identity = {token:"",user:"",password:""};
+  $("#fSettings").reset();
+  $("#dlg").close();
+  $("#dashboardData").hidden = true;
+  lockDashboard();
+  await Promise.all([loadStatus(), loadEvents(), loadSettings().catch(()=>{})]);
+  renderAccount();
+}
+
+$("#bUnlock").onclick = () => askSignIn();
+$("#bSignIn").onclick = changeIdentity;
+$("#bAccountAuth").onclick = changeIdentity;
+$("#authForm button[value=cancel]").onclick = () => $("#authDialog").close();
+$("#authDialog").addEventListener("close", () => {
+  if ($("#authDialog").open) return;
+  $("#authForm").reset();
+  afterSignIn = null;
+});
+$("#authForm").addEventListener("submit", async ev => {
+  if (ev.submitter?.value === "cancel") return;
+  ev.preventDefault();
+  const f = ev.currentTarget, button = f.querySelector('button[value="signIn"]');
+  const candidate = {token:f.elements.token.value.trim(),user:f.elements.username.value.trim(),password:f.elements.password.value};
+  if (!candidate.token && (!candidate.user || !candidate.password)){
+    $("#authError").textContent = t("credentialsNeeded");
+    return;
+  }
+  button.disabled = true;
+  try {
+    await api("auth", undefined, candidate);
+    identity = candidate;
+    const then = afterSignIn;
+    $("#authDialog").close();
+    renderAccount();
+    await Promise.all([loadStatus(), loadEvents(), loadSettings()]);
+    if (then) then();
+  } catch(e){ $("#authError").textContent = e.message; }
+  finally {button.disabled = false;}
+});
+
+function showPane(name){
+  document.querySelectorAll("[data-pane]").forEach(section => {section.hidden = section.dataset.pane !== name;});
+  document.querySelectorAll("[data-pane-link]").forEach(button => button.setAttribute("aria-pressed", button.dataset.paneLink === name));
+  $(".settings-foot #bSave").hidden = name === "backup";
+  $("#sErr").textContent = "";
+}
+$("#settingsNav").addEventListener("click", ev => {
+  const button = ev.target.closest("[data-pane-link]");
+  if (button) showPane(button.dataset.paneLink);
+});
 
 function fillForm(){
   const f = $("#fSettings"), s = SETTINGS;
   for (const k of ["provider","api_key","model","base_url","language","webhook_url"]) f.elements[k].value = s[k] || "";
   f.elements.ai_on_alert.checked = !!s.ai_on_alert;
-  f.elements.auto_update.checked = s.auto_update !== false;
-  $("#autoRow").style.display = UPD && !UPD.can_apply ? "none" : "flex";
+  f.elements.auto_check.checked = s.auto_check !== false;
+  f.elements.auto_update.checked = s.auto_update === true;
+  f.elements.update_time.value = s.update_time || "03:00";
+  f.elements.history_retention_days.value = s.history_retention_days ?? 180;
   for (const k of ["a_low","a_high","b_low","b_high","invalidation","reference_low","d_low","d_high"]) f.elements["z_"+k].value = s.zones[k];
-  f.elements.admin.value = store.get("admin") || "";
+  f.elements.admin_username.value = s.admin_username || "";
+  f.elements.admin_password.value = "";
+  f.elements.remove_admin.checked = false;
+  f.elements.api_access.value = s.api_access || "open";
+  fillSource();
+  renderAccount();
+  renderUpdateSettings();
   f.elements.model.placeholder = DEFAULTS[s.provider] || "";
   $("#sErr").textContent = "";
 }
 $("#fSettings").elements.provider.addEventListener("change", e => { $("#fSettings").elements.model.placeholder = DEFAULTS[e.target.value] || ""; });
 
-$("#bSettings").onclick = async () => { await loadSettings(); fillForm(); $("#dlg").showModal(); };
-$("#bSave").onclick = async ev => {
-  ev.preventDefault(); const f = $("#fSettings").elements;
-  store.set("admin", f.admin.value);
+function openSettings(){
+  if (!SETTINGS) return;
+  fillForm();
+  if (!$("#dlg").open) $("#dlg").showModal();
+}
+$("#bSettings").onclick = async () => {
+  try { await loadSettings(); openSettings(); }
+  catch(e){ if (e.status === 401) askSignIn(openSettings); else alert(e.message); }
+};
+$("#fSettings button[value=cancel]").onclick = () => $("#dlg").close();
+$("#dlg").addEventListener("close", () => {
+  $("#accountPass").value = "";
+  $("#schwabSecret").value = "";
+  $("#schwabCallback").value = "";
+  $("#fSettings").elements.api_key.value = "";
+});
+
+async function saveSettings(close){
+  const f = $("#fSettings").elements;
+  if (!f.history_retention_days.validity.valid){
+    showPane("monitor");
+    f.history_retention_days.reportValidity();
+    return false;
+  }
+  if (!f.update_time.value && f.auto_update.checked){
+    showPane("updates");
+    f.update_time.focus();
+    $("#sErr").textContent = t("updateAt");
+    return false;
+  }
   const zones = {}; for (const k of ["a_low","a_high","b_low","b_high","invalidation","reference_low","d_low","d_high"]) zones[k] = f["z_"+k].value;
   const body = {provider:f.provider.value, model:f.model.value, base_url:f.base_url.value, language:f.language.value,
-    ai_on_alert:f.ai_on_alert.checked, auto_update:f.auto_update.checked, webhook_url:f.webhook_url.value, api_key:f.api_key.value, zones};
-  try { await api("settings", body); $("#dlg").close(); await loadSettings(); loadStatus(); }
-  catch(e){ $("#sErr").textContent = e.message; }
-};
+    ai_on_alert:f.ai_on_alert.checked, webhook_url:f.webhook_url.value, api_key:f.api_key.value,
+    history_retention_days:f.history_retention_days.valueAsNumber, zones, admin_username:f.admin_username.value,
+    admin_password:f.admin_password.value, remove_admin:f.remove_admin.checked, api_access:f.api_access.value,
+    market_provider:f.market_provider.value, auto_check:f.auto_check.checked, auto_update:f.auto_update.checked, update_time:f.update_time.value || "03:00"};
+  $("#bSave").disabled = true;
+  $("#sErr").textContent = "";
+  try {
+    const result = await api("settings", body);
+    if (body.remove_admin) identity = {...identity,user:"",password:""};
+    else if (body.admin_password || identity.password){
+      identity = {...identity, user:result.settings?.admin_username || body.admin_username.trim(), password:body.admin_password || identity.password};
+    }
+    if (close) $("#dlg").close();
+    else $("#accountPass").value = "";
+    SETTINGS = result.settings || SETTINGS;
+    renderAccount();
+    loadStatus(); loadSettings().catch(()=>{}); loadVersion(false);
+    return true;
+  }
+  catch(e){ $("#sErr").textContent = e.message; return false; }
+  finally {$("#bSave").disabled = false;}
+}
+$("#fSettings").addEventListener("submit", async ev => {
+  if (ev.submitter?.value === "cancel") return;
+  ev.preventDefault();
+  await saveSettings(true);
+});
 $("#bHook").onclick = async () => {
-  try { await $("#bSave").onclick(new Event("click")); await api("test_webhook", {}); $("#bHook").textContent = "✓"; }
+  try { if (await saveSettings(false)) { await api("test_webhook", {}); $("#bHook").textContent = "✓"; } }
   catch(e){ $("#sErr").textContent = e.message; }
 };
+
+const schwabSymbolFields = [...document.querySelectorAll("[data-schwab-symbol]")];
+let schwabFeedback = null;
+const feedback = (selector, key, error="") => {
+  const el = $(selector);
+  el.textContent = key ? t(key) : error;
+  el.classList.toggle("err", Boolean(error));
+};
+
+function sourceName(quote){
+  if (!quote) return t("unavailable");
+  const source = quote.source || "Yahoo Finance";
+  const provider = SNAP?.market_provider || SETTINGS?.market_provider;
+  return provider === "schwab" && source === "Yahoo Finance" ? source + " (" + t("fallbackSource") + ")" : source;
+}
+function renderSource(){
+  const state = SETTINGS?.schwab;
+  $("#schwabStatus").textContent = t(state?.requires_login ? "schwabExpired" : state?.connected ? "schwabConnected" : "schwabDisconnected");
+  $("#bSchwabDisconnect").hidden = !(state?.connected || state?.client_id);
+  const quotes = SNAP?.quotes;
+  $("#dataCoverage").textContent = quotes ? t("coverage") + " · " +
+    ["spx","vix","vix3m","vvix","dxy"].map(key => key.toUpperCase() + " " + sourceName(quotes[key])).join(" · ") : "";
+  if (schwabFeedback) feedback("#schwabFeedback", schwabFeedback);
+}
+
+function resetSchwabFlow(){
+  $("#schwabLogin").hidden = true;
+  $("#schwabLogin").removeAttribute("href");
+  $("#schwabCallbackRow").hidden = true;
+  $("#schwabCallback").value = "";
+}
+
+function fillSource(){
+  const s = SETTINGS.schwab || {};
+  $("#marketProvider").value = SETTINGS.market_provider || "yahoo";
+  $("#schwabId").value = s.client_id || "";
+  $("#schwabSecret").value = "";
+  $("#schwabRedirect").value = s.redirect_uri || "";
+  const defaults = {spx:"$SPX",vix:"$VIX"};
+  for (const input of schwabSymbolFields) input.value = s.symbols?.[input.dataset.schwabSymbol] ?? defaults[input.dataset.schwabSymbol] ?? "";
+  renderSource();
+}
+
+$("#marketProvider").addEventListener("change", ev => {
+  if (ev.target.value === "schwab" && !SETTINGS?.schwab?.connected) $("#schwabSetup").open = true;
+});
+$("#bSchwabBegin").onclick = async ev => {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  schwabFeedback = null;
+  feedback("#schwabFeedback");
+  resetSchwabFlow();
+  try {
+    const result = await api("schwab_begin", {
+      client_id:$("#schwabId").value.trim(), client_secret:$("#schwabSecret").value,
+      redirect_uri:$("#schwabRedirect").value.trim(),
+      symbols:Object.fromEntries(schwabSymbolFields.map(input => [input.dataset.schwabSymbol, input.value.trim()]))
+    });
+    const url = new URL(result.authorization_url);
+    if (url.origin !== "https://api.schwabapi.com" || url.pathname !== "/v1/oauth/authorize" || url.username || url.password) throw new Error(t("unavailable"));
+    $("#schwabSecret").value = "";
+    $("#schwabLogin").href = url.href;
+    $("#schwabLogin").hidden = false;
+    $("#schwabCallbackRow").hidden = false;
+    schwabFeedback = "schwabReady";
+    renderSource();
+  } catch(e){feedback("#schwabFeedback", null, e.message);}
+  finally {b.disabled = false;}
+};
+$("#bSchwabComplete").onclick = async ev => {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  schwabFeedback = null;
+  try {
+    await api("schwab_complete", {callback_url:$("#schwabCallback").value.trim()});
+    resetSchwabFlow();
+    await loadSettings();
+    fillSource();
+    schwabFeedback = "schwabLinked";
+    renderSource(); loadStatus();
+  } catch(e){
+    $("#schwabCallback").value = "";
+    feedback("#schwabFeedback", null, e.message);
+  } finally {b.disabled = false;}
+};
+$("#bSchwabDisconnect").onclick = async ev => {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  schwabFeedback = null;
+  try {
+    await api("schwab_disconnect", {});
+    resetSchwabFlow();
+    feedback("#schwabFeedback");
+    await loadSettings();
+    fillSource(); loadStatus();
+  } catch(e){feedback("#schwabFeedback", null, e.message);}
+  finally {b.disabled = false;}
+};
+
+const backupDay = new Intl.DateTimeFormat("en-CA", {timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"});
+function toggleBackupRange(){
+  const range = $("#backupMode").value === "range", end = $("#backupEnd");
+  $("#backupDaysRow").hidden = range;
+  $("#backupRangeRow").hidden = !range;
+  if (range && !end.value) {
+    const parts = Object.fromEntries(backupDay.formatToParts(new Date()).map(({type,value}) => [type,value]));
+    end.value = parts.year + "-" + parts.month + "-" + parts.day;
+    const start = new Date(end.value + "T16:00:00Z");
+    start.setUTCDate(start.getUTCDate() - 29);
+    $("#backupStart").value = start.toISOString().slice(0,10);
+  }
+}
+$("#backupMode").onchange = toggleBackupRange;
+$("#bBackup").onclick = async ev => {
+  const b = ev.currentTarget, format = $("#backupFormat").value;
+  const data = new URLSearchParams({kind:$("#backupKind").value,format});
+  if ($("#backupMode").value === "range"){
+    const start = $("#backupStart").value, end = $("#backupEnd").value;
+    if (!start || !end || start > end){feedback("#backupFeedback", null, t("backupInvalidRange")); return;}
+    data.set("start", start); data.set("end", end);
+  } else {
+    const days = $("#backupDays");
+    if (!days.reportValidity()) return;
+    data.set("days", days.value);
+  }
+  b.disabled = true;
+  feedback("#backupFeedback","backupWorking");
+  try {
+    const response = await request("backup&" + data.toString());
+    if (!response.ok){
+      if (response.status === 401) askSignIn();
+      const err = await response.json().catch(()=>null);
+      throw new Error(err?.error || "HTTP " + response.status);
+    }
+    const filename = response.headers.get("Content-Disposition")?.match(/filename="?([a-zA-Z0-9_.-]+)/i)?.[1];
+    const url = URL.createObjectURL(await response.blob()), link = document.createElement("a");
+    link.href = url;
+    link.download = filename || ("spx-monitor-backup." + format);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    feedback("#backupFeedback","backupDone");
+  } catch(e){feedback("#backupFeedback", null, e.message);}
+  finally {b.disabled = false;}
+};
+
 $("#bRefresh").onclick = () => { loadStatus(); loadEvents(); loadAI(); };
 $("#bScan").onclick = async () => {
   const b = $("#bScan"); b.disabled = true;
-  try { await api("scan", {}); await Promise.all([loadStatus(), loadEvents(), loadAI()]); }
-  catch(e){ alert(e.message); } finally { b.disabled = false; }
+  try {
+    const result = await api("scan", {});
+    await Promise.all([loadStatus(), loadEvents(), loadAI()]);
+    if (result.level_history_error) alert(LANG === "zh" ? "扫描已完成，暂时无法保存 Level 历史。" : "Scan completed. Level history could not be saved.");
+  }
+  catch(e){ if (e.status === 401) askSignIn(); else alert(e.message); } finally { b.disabled = false; }
 };
 $("#bAI").onclick = async () => {
   const b = $("#bAI"); b.disabled = true; $("#aiOut").innerHTML = `<div class="hint">${t("thinking")}</div>`;
-  try { renderAI(await api("ai", {})); } catch(e){ $("#aiOut").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  try { renderAI(await api("ai", {})); } catch(e) {
+    $("#aiOut").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+    if (e.status === 401) askSignIn();
+  }
   finally { b.disabled = false; }
 };
-$("#bLang").onclick = () => { LANG = LANG === "zh" ? "en" : "zh"; store.set("lang", LANG); applyI18n(); renderUpdate(); if (SNAP){ loadStatus(); loadEvents(); } };
+$("#bLang").onclick = () => { LANG = LANG === "zh" ? "en" : "zh"; store.set("lang", LANG); applyI18n(); renderChart(); renderHistory(); renderUpdate(); if (SNAP){ loadStatus(); loadEvents(); } };
 $("#bTheme").onclick = () => { const r = document.documentElement, cur = r.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   r.dataset.theme = cur === "dark" ? "light" : "dark"; store.set("theme", r.dataset.theme); };
 if (store.get("theme")) document.documentElement.dataset.theme = store.get("theme");
 
 // ---------------------------------------------------------------- updates
 let UPD = null, UPDMSG = null;   // UPDMSG: () => text, re-evaluated on language switch
+let updateBusy = false;
+function renderUpdateSettings(){
+  $("#autoRow").hidden = Boolean(UPD && !UPD.can_apply);
+  $("#bSettingsUpdate").hidden = !(UPD?.available && UPD.can_apply);
+  $("#bSettingsUpdate").disabled = updateBusy;
+  let status = UPDMSG ? UPDMSG() : "";
+  if (UPD?.available && !status) status = t("updatesReady");
+  if (UPD && !UPD.can_apply) status = [status, t(UPD.kind === "docker" ? "dockerupd" : "phpupd")].filter(Boolean).join(" ");
+  else if (SETTINGS?.auto_check === false && !status) status = t("updatesDisabled");
+  $("#updateAvailability").textContent = status;
+}
 function renderUpdate(msg){
   const box = $("#upd");
   $("#appVer").textContent = UPD ? `${t("ver")} ${UPD.current}` : "";
   if (msg !== undefined) UPDMSG = msg;
   $("#updMsg").textContent = UPDMSG ? UPDMSG() : "";
+  renderUpdateSettings();
   if (!UPD || !UPD.available){ box.hidden = true; return; }
   const L = UPD.latest, how = UPD.can_apply ? `<button class="primary" id="bDoUpd">${t("updnow")}</button>`
     : `<span class="hint">${t(UPD.kind === "docker" ? "dockerupd" : "phpupd")}</span>`;
   box.hidden = false;
   box.innerHTML = `<div><b>${esc(t("newver").replace("{v}", L.tag).replace("{c}", "v" + UPD.current))}</b>
       ${L.url ? ` · <a href="${esc(L.url)}" target="_blank" rel="noopener">${t("notes")}</a>` : ""}</div><div class="btns">${how}</div>`;
-  const b = $("#bDoUpd"); if (b) b.onclick = doUpdate;
+  const b = $("#bDoUpd");
+  if (b){ b.onclick = doUpdate; b.disabled = updateBusy; }
 }
 async function loadVersion(refresh){
   try { UPD = await api(refresh ? "version&refresh=1" : "version");
@@ -439,21 +1144,38 @@ async function loadVersion(refresh){
   catch(e){ if (refresh) renderUpdate(() => `${t("updfail")}: ${e.message}`); }
 }
 async function doUpdate(){
-  const b = $("#bDoUpd"); if (b) b.disabled = true;
-  $("#upd").innerHTML = `<div>${t("updating")}</div>`;
+  if (updateBusy) return;
+  updateBusy = true;
+  renderUpdate(() => t("updating"));
   try {
     const r = await api("update", {});
-    if (!r.updated){ await loadVersion(true); return; }
+    if (!r.updated){
+      await loadVersion(true);
+      if (r.message) renderUpdate(() => r.message);
+      return;
+    }
     for (let i = 0; i < 60; i++){            // wait for the restarted server
       await new Promise(res => setTimeout(res, 2000));
-      try { const h = await api("health"); if (h.version === r.to){ $("#upd").innerHTML = `<div>${esc(t("updone").replace("{v}", "v" + r.to))}</div>`; setTimeout(() => location.reload(), 800); return; } } catch(e){}
+      try { const h = await api("health"); if (h.version === r.to){ renderUpdate(() => t("updone").replace("{v}", "v" + r.to)); setTimeout(() => location.reload(), 800); return; } } catch(e){}
     }
     location.reload();
-  } catch(e){ $("#upd").innerHTML = `<div class="err">${esc(t("updfail"))}: ${esc(e.message)}</div>`; }
+  } catch(e){
+    renderUpdate(() => t("updfail") + ": " + e.message);
+    if (e.status === 401) askSignIn();
+  } finally {
+    updateBusy = false;
+    renderUpdate();
+  }
 }
-$("#bUpd").onclick = () => loadVersion(true);
+async function checkUpdates(){
+  renderUpdate(() => t("updatesChecking"));
+  await loadVersion(true);
+}
+$("#bUpd").onclick = checkUpdates;
+$("#bSettingsCheck").onclick = checkUpdates;
+$("#bSettingsUpdate").onclick = doUpdate;
 
-applyI18n(); loadStatus(); loadEvents(); loadSettings().catch(()=>loadAI()); loadVersion(false);
+applyI18n(); renderHistory(); loadStatus(); loadEvents(); loadSettings().catch(()=>loadAI()); loadVersion(false);
 setInterval(() => { if (!document.hidden){ loadStatus(); loadEvents(); } }, 60000);
 setInterval(() => { if (!document.hidden) loadVersion(false); }, 3600000);
 </script>

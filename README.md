@@ -39,6 +39,13 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 
 No Python needed beforehand: the installer uses uv to set up a private Python 3.12, then opens on <http://127.0.0.1:8787>.
 
+**Guided history storage setup:** From the checked-out project, run `bash install.sh --setup-storage` on macOS/Linux or `.\install.ps1 -SetupStorage` in PowerShell. Set `SPX_SETUP_STORAGE=1` before the one-line install to get the same prompts. For an existing Python install, run `python3 webapp/setup_storage.py` with the installation’s Python environment.
+
+- Set `SPX_INSTALL_LANG=zh` for Chinese prompts, or pass `--lang zh` directly to the storage wizard.
+- Press Enter on a new install to use SQLite in the local data directory.
+- Select MySQL to enter the host, port, existing database, and credentials. The wizard verifies TLS and creates the history table. Use a database dedicated to this monitor and grant its user `CREATE`, `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the history database. Supply the provider’s CA certificate when system trust does not cover it.
+- Restart the monitor after switching storage. The wizard copies existing observations to the new database and saves the configuration after the copy succeeds. Only recorded Level history goes to the database.
+
 Run the engine tests with `python3 tests/test_engine.py`, which also checks Python/PHP parity when `php` is installed.
 
 **Docker:**
@@ -50,15 +57,21 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=<your-long-pa
 
 **PHP hosting (shared hosting, cPanel, any PHP 8.1+ server):** upload the repository, point the site at `webapp/`, copy `webapp/config.example.php` to `config.php` and set `ADMIN_TOKEN`, then add a cron job: `*/5 * * * * php /path/to/webapp/cron.php`. The Claude provider additionally needs `composer install` inside `webapp/`; OpenAI, Gemini and OpenAI-compatible endpoints work without Composer.
 
+See the [API and operator FAQ](webapp/API-FAQ.md) and [AI-assisted setup prompt](webapp/AI-SETUP.md).
+
 What you get:
 
 - **Live Level + action**, R = VIX/VIX3M, Spread, inversion streak, VVIX and DXY trends, and an SPX zone bar for Scenarios A–D.
+- **Interactive SPX daily candles** with Level and strategy-action markers at the matching trading session. Select a candle to see its OHLC and supporting signals. Historical replays apply the current rules and observation zones to daily data. Actual scans are labeled with their Eastern Time recording time.
+- **Level history** below the chart can be collapsed, paged, and set to 5, 10, or 15 rows per page. In Settings, choose how many calendar days of scan history to keep (1–365, default 180). The chart shows up to 120 daily candles, subject to available data.
+- **Backups and Data API** for actual provider rows and daily Levels. Choose the latest N Eastern calendar days or exact dates, then download CSV, ZIP or TAR.GZ. The JSON API supports the same filters. Access can be open or administrator-only.
+- **Market sources** default to Yahoo Finance. Connect an approved Charles Schwab Trader API app in Settings to sync its supported symbols. The dashboard identifies Yahoo fallback per symbol.
 - **Signal checklist**: which bottom-supporting and risk conditions are on right now.
 - **Scheduled scans** at 10:00–16:00 ET hourly plus 17:00 ET on US trading days, holidays and early closes included. Events are deduplicated, and the dashboard stays quiet when nothing new happens.
 - **AI analysis, bring your own key**: Claude, OpenAI, Gemini, or any OpenAI-compatible endpoint (Ollama, DeepSeek, OpenRouter…). The AI receives the prompt and the engine's snapshot and writes the alert in the mandatory format. It can run automatically on new alerts.
 - **Push alerts** to a Discord, Slack or Telegram webhook.
-- **Updates from GitHub**: the dashboard checks this repository's latest release (every 6 hours, or via **Check for updates** in the footer) and shows a banner when a new version exists. One-command installs update with one click, and can install new versions automatically (Settings → *Install new versions automatically*, on by default). The app then restarts itself; your data, keys and settings are kept. Docker: rebuild the image. PHP: re-upload `webapp/` (keep `data/` and `config.php`).
-- **Your data stays local**: API keys are stored only on the server you run, masked in the UI, and sent only to the provider you choose. Without an admin token, settings can only be changed from a browser on the same machine. If you expose the dashboard (LAN, reverse proxy, tunnel such as ngrok or Cloudflare), set `SPX_ADMIN_TOKEN` (Python/Docker) or `ADMIN_TOKEN` (PHP). Read-only pages such as the Level, events and AI log stay public.
+- **Updates from GitHub**: turn background checks on or off in Settings, or check manually any time. Supported native installs can apply a release in one click or at a selected daily Eastern Time. PHP Git self-updates require explicit server opt-in and a writable official checkout. Other PHP deployments and Docker use a manual upload or image rebuild.
+- **Administrator access**: local installations may leave the account blank. For public hosting, serve over HTTPS and set `SPX_ADMIN_TOKEN` (Python/Docker) or `ADMIN_TOKEN` (PHP) initially. Use Settings to create an optional username/password and choose whether data access is open or administrator-only. Provider credentials stay on the server.
 - **Configuration options**: `install.sh` / `server.py` support `SPX_PORT` (default `8787`), `SPX_DIR` (install directory), `SPX_DATA_DIR` (data directory), `SPX_ADMIN_TOKEN`, and `--no-scheduler`.
 
 > The rule engine is an approximation of the prompt's rules (the exact thresholds are in `webapp/engine.py`). It is conditional evidence, not investment advice, and it never trades.
@@ -198,6 +211,13 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 
 不需要事先装 Python：安装脚本会用 uv 自动装一个独立的 Python 3.12，然后打开 <http://127.0.0.1:8787>。
 
+**引导式历史存储安装**：在项目目录运行 `bash install.sh --setup-storage`（macOS/Linux）或 `.\install.ps1 -SetupStorage`（PowerShell）。一行安装前也可设置 `SPX_SETUP_STORAGE=1`。已安装的 Python 版本可用安装时的 Python 环境运行 `python3 webapp/setup_storage.py`。
+
+- 设置 `SPX_INSTALL_LANG=zh` 可使用中文引导，或在运行存储向导时加上 `--lang zh`。
+- 首次安装直接按 Enter 会使用本机数据目录中的 SQLite。
+- 选 MySQL 后输入主机、端口、已创建的数据库及账号。安装程式会验证 TLS 并建立历史表。请给监控使用独立数据库，并授予用户该库的 `CREATE`、`SELECT`、`INSERT`、`UPDATE`、`DELETE` 权限。需要私有 CA 时填写服务商提供的 PEM 证书路径。
+- 切换存储后重启监控。安装程式复制既有记录，成功后保存新配置。数据库只保存实际扫描的 Level 历史。
+
 运行引擎测试：`python3 tests/test_engine.py`（如果安装了 `php`，会同时校验 Python 与 PHP 的规则一致性）。
 
 **Docker：**
@@ -214,16 +234,21 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 -e SPX_ADMIN_TOKEN=<你的长口
 
 选 Claude 时还需要在 `webapp/` 里运行 `composer install`；OpenAI、Gemini 和 OpenAI 兼容接口不需要 Composer。
 
+使用前可查阅 [API 与运维 FAQ](webapp/API-FAQ.md) 和 [AI 辅助配置提示词](webapp/AI-SETUP.md)。
+
 功能：
 
 - **实时 Level 与动作**，以及 R = VIX/VIX3M、Spread、倒挂天数、VVIX / DXY 趋势、SPX 在 A–D 观察区间里的位置。
+- **SPX 日 K 图**：Level 与策略动作标在对应交易日，点选 K 线可查看开高低收和触发条件。历史回放采用当前规则和观察区间，实际扫描显示记录时间（美东）。
+- **Level 历史**：图下的历史表可折叠、翻页，每页可显示 5、10 或 15 条。可在设置里指定实际扫描保留 1–365 个日历日，默认 180 天。图表最多显示 120 根可用日 K。
+- **备份与数据 API**：可按最近 N 个美东日历日或明确起讫日期，导出原始行情或 Level，支持 CSV、ZIP 和 TAR.GZ。JSON API 使用同一组筛选条件，可开放或仅限管理员。
+- **数据源**：默认 Yahoo Finance。在设置中连接已获批的 Charles Schwab Trader API 应用，可同步受支持的代码。缺少的数据会在各指标上标明 Yahoo 补齐来源。
 - **信号清单**：哪些底部信号、哪些风险信号正在成立。
 - **定时扫描**：美股交易日 10:00–16:00（ET）每小时一次，17:00 收盘复核，自动跳过假日、处理提前收盘。事件会去重，没有新信号就保持安静。
 - **AI 分析（自带 Key）**：支持 Claude、OpenAI、Gemini，以及任何 OpenAI 兼容接口（Ollama 本地模型、DeepSeek、OpenRouter 等）。AI 读取 Prompt 和规则引擎的快照，按强制格式写告警；也可以设置成新告警时自动生成。
 - **推送告警**到 Discord、Slack 或 Telegram webhook。
-- **从 GitHub 自动更新**：每 6 小时检查一次本仓库的最新 Release，也可以点页面底部的「检查更新」。有新版本时页面顶部会提示。用一行命令安装的版本可以一键更新，也可以自动安装（设置 →「自动安装新版本」，默认开启）。更新后程序自动重启，数据、Key 和设置都会保留。Docker 部署请重新 build 镜像；PHP 部署请重新上传 `webapp/` 目录（保留 `data/` 和 `config.php`）。
-- **数据留在本地**：API Key 只存在你自己运行的服务器上，界面里会打码，只发给你选的 AI 提供商。
-- **管理员口令**：没设口令时，只有本机浏览器能改设置。只要对外开放（局域网、反向代理、ngrok / Cloudflare 隧道），就必须设置 `SPX_ADMIN_TOKEN`（Python / Docker）或 `ADMIN_TOKEN`（PHP）。Level、事件和 AI 记录这些只读页面仍然公开可看。
+- **GitHub 更新**：设置中可关闭自动查版，或随时手动检查。支持自更新的原生安装可一键升级或选择每日应用更新的美东时间。PHP 需显式启用且使用可写的官方 Git checkout 才可自更新；其他 PHP 或 Docker 部署可手动上传新版或重建映像。
+- **管理员**：纯本机可不设账号。对公网部署请使用 HTTPS，先通过 `SPX_ADMIN_TOKEN`（Python / Docker）或 `ADMIN_TOKEN`（PHP）启用设置，之后可设置管理员账号密码，以及选择数据 API 开放或仅管理员。服务商凭证只保存在自己的服务器上。
 - **常用环境变量 / 启动参数**：`install.sh` 与 `server.py` 支持 `SPX_PORT`（默认 `8787`）、`SPX_DIR`（安装目录）、`SPX_DATA_DIR`（数据目录）、`SPX_ADMIN_TOKEN` 以及 `--no-scheduler`。
 
 ### 常见问题：能不能直接「登录」ChatGPT / Gemini / Claude 账号，或者同步各个 AI 的聊天记录？

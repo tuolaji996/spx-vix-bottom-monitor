@@ -22,7 +22,7 @@ function spx_tidy($v) {  // round floats so the model quotes 7182.78, not 7182.7
 }
 
 function spx_user_prompt(array $snap, array $events, string $lang): string {
-    unset($snap['sources'], $snap['term_structure']['history'], $snap['spx']['history']);
+    unset($snap['sources'], $snap['chart'], $snap['term_structure']['history'], $snap['spx']['history']);
     $snap = spx_tidy($snap);
     $l = $lang === 'zh' ? 'Simplified Chinese (简体中文)' : 'English';
     $flags = JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT;

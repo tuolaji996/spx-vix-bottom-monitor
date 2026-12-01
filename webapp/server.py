@@ -19,7 +19,7 @@ import threading
 import time
 import traceback
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -28,17 +28,28 @@ sys.path.insert(0, HERE)
 import engine  # noqa: E402
 import ai  # noqa: E402
 import updater  # noqa: E402
+import admin  # noqa: E402
+import backup  # noqa: E402
+import schwab  # noqa: E402
+from level_store import LevelStore  # noqa: E402
 
 DATA = os.environ.get("SPX_DATA_DIR", os.path.join(os.path.dirname(HERE), "data"))  # outside webapp/ (web root for PHP)
 os.makedirs(DATA, exist_ok=True)
 LOCK = threading.RLock()
+MARKET_LOCK = threading.Lock()
 CACHE_SECONDS = 60
+DEFAULT_HISTORY_RETENTION_DAYS = 180
 SECRET_FIELDS = ("api_key",)
 DEFAULT_SETTINGS = {
     "provider": "", "api_key": "", "model": "", "base_url": "", "language": "zh",
-    "ai_on_alert": False, "webhook_url": "", "auto_update": True, "zones": dict(engine.DEFAULT_ZONES),
+    "ai_on_alert": False, "webhook_url": "", "zones": dict(engine.DEFAULT_ZONES),
+    **updater.UPDATE_DEFAULTS,
+    "history_retention_days": DEFAULT_HISTORY_RETENTION_DAYS,
+    "api_access": "open", "admin_username": "", "admin_password_hash": "",
+    "market_provider": "yahoo",
 }
 _cache = {"at": 0.0, "snap": None}
+_market_cache = {"at": 0.0, "key": None, "result": None}
 PLACEHOLDER_TOKENS = {"change-me", "change-me-to-a-long-random-string", "changeme", "password"}
 ADMIN_TOKEN = os.environ.get("SPX_ADMIN_TOKEN", "").strip()
 if ADMIN_TOKEN.lower() in PLACEHOLDER_TOKENS:
@@ -79,17 +90,28 @@ def save(name, obj):
     os.replace(tmp, _path(name))
 
 
+def valid_history_retention(days):
+    return type(days) is int and 1 <= days <= 365
+
+
 def settings():
     s = dict(DEFAULT_SETTINGS)
     s.update(load("settings.json", {}))
     z = dict(engine.DEFAULT_ZONES)
     z.update(s.get("zones") or {})
     s["zones"] = z
+    if not valid_history_retention(s["history_retention_days"]):
+        s["history_retention_days"] = DEFAULT_HISTORY_RETENTION_DAYS
     return s
 
 
 def public_settings():
     s = settings()
+    s["admin_account"] = admin.has_admin_account(s)
+    s.pop("admin_password_hash", None)
+    configured = load("schwab.json", {})
+    s["schwab"] = {"client_id": configured.get("client_id", ""), "redirect_uri": configured.get("redirect_uri", ""),
+                   "symbols": configured.get("symbols", schwab.DEFAULT_SYMBOLS), "connected": bool(configured.get("tokens"))}
     for f in SECRET_FIELDS:
         v = s.get(f) or ""
         s[f] = ("•" * 8 + v[-4:]) if v else ""
@@ -97,16 +119,183 @@ def public_settings():
     return s
 
 
+def history_cutoff(days, now):
+    return (now.date() - timedelta(days=days - 1)).isoformat()
+
+
+def level_history(days, now):
+    cutoff = history_cutoff(days, now)
+    result = {"retention_days": days, "cutoff": cutoff, "observations": []}
+    try:
+        store = LevelStore(DATA)
+        result["storage"] = store.backend
+        result["observations"] = store.read(cutoff, now.date().isoformat())
+    except Exception as exc:
+        print(f"Level history read failed ({type(exc).__name__})", file=sys.stderr)
+        result["error"] = "unavailable"
+    return result
+
+
+def retain_level_history(days, now, observation=None):
+    try:
+        LevelStore(DATA).retain(history_cutoff(days, now), observation)
+        return True
+    except Exception as exc:
+        print(f"Level history write failed ({type(exc).__name__})", file=sys.stderr)
+        return False
+
+
+def history_time(value):
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return at.astimezone(engine.ET) if at.tzinfo is not None else None
+
+
+def quote_sources(snap):
+    sources = {quote["source"] for quote in snap.get("quotes", {}).values() if quote and quote.get("source")}
+    return " + ".join(sorted(sources)) or "Yahoo Finance"
+
+
+def level_observation(snap, now):
+    level, action = snap.get("level"), snap.get("action")
+    if not snap.get("ok") or type(level) is not int or level not in (1, 2, 3) or action not in ("add", "wait", "suspend"):
+        return
+    at = history_time(snap.get("generated_at"))
+    date = now.date().isoformat()
+    ts = snap["term_structure"]
+    if not at or at > now or at.date() != now.date() or not engine.is_trading_day(now.date()) or ts["r_date"] != date:
+        return
+    for symbol in ("spx", "vix", "vix3m", "vvix"):
+        quote = snap["quotes"].get(symbol) or {}
+        quote_at = history_time(quote.get("quote_time"))
+        if not quote_at or quote_at.date() != now.date() or quote_at > at or quote.get("last_bar_date") != date:
+            return
+    row = {"date": date, "at": snap["generated_at"], "level": level, "action": action,
+           "zone": snap["spx"]["zone"], "r": ts["r"],
+           "provider": quote_sources(snap)}
+    for key in ("positive", "negative"):
+        row[key] = [{k: signal[k] for k in ("key", "zh", "en")}
+                    for signal in snap["signals"][key] if signal["on"]]
+    return row
+
+
 # ------------------------------------------------------------------ core
+
+def market_data(force=False):
+    with MARKET_LOCK:
+        provider = settings().get("market_provider", "yahoo")
+        connected = load("schwab.json", {}) if provider == "schwab" else {}
+        key = (provider, connected.get("generation"))
+        if not force and _market_cache["key"] == key and time.time() - _market_cache["at"] < CACHE_SECONDS:
+            return _market_cache["result"]
+        errors = []
+        if provider == "schwab":
+            with LOCK:
+                connected = load("schwab.json", {})
+                tokens = connected.get("tokens") or {}
+                if tokens and tokens["expires_at"] <= time.time() + 60:
+                    try:
+                        tokens = schwab.refresh_tokens(connected["client_id"], connected["client_secret"], tokens)
+                        connected["tokens"] = tokens
+                        save("schwab.json", connected)
+                    except (schwab.SchwabError, ValueError):
+                        tokens = {}
+                if not tokens:
+                    errors.append("Charles Schwab: sign in again to sync; using Yahoo Finance where available.")
+            data = {}
+            for series, yahoo_symbol in engine.SYMBOLS.items():
+                symbol = connected.get("symbols", {}).get(series)
+                if tokens and symbol:
+                    try:
+                        result = schwab.fetch_series(symbol, tokens["access_token"])
+                        if result["bars"]:
+                            data[series] = result
+                            continue
+                    except (schwab.SchwabError, ValueError):
+                        pass
+                    errors.append(f"{series}: Schwab history unavailable; trying Yahoo Finance.")
+                try:
+                    data[series] = engine.fetch_series(yahoo_symbol)
+                    data[series]["source"] = "Yahoo Finance (fallback)"
+                except Exception:
+                    data[series] = None
+                    errors.append(f"{series}: Yahoo Finance fallback unavailable.")
+        else:
+            data, errors = engine.fetch_all()
+        _market_cache.update(at=time.time(), key=key, result=(data, errors))
+        return data, errors
+
 
 def snapshot(force=False):
     with LOCK:
         if not force and _cache["snap"] and time.time() - _cache["at"] < CACHE_SECONDS:
             return _cache["snap"]
-    snap = engine.run(settings()["zones"])
+    data, errors = market_data(force)
+    zones = settings()["zones"]
+    now = datetime.now(engine.ET)
+    snap = engine.evaluate(data, errors, zones, now)
+    snap["chart"] = engine.build_chart(data, zones, now)
     with LOCK:
         _cache.update(at=time.time(), snap=snap)
     return snap
+
+
+def data_export(query, *, download):
+    now = datetime.now(engine.ET)
+    options = backup.backup_options({key: values[0] for key, values in query.items()}, now.date())
+    needs_levels = options["kind"] in ("levels", "both")
+    raw, errors = market_data()
+    current = settings()
+    chart = engine.build_chart(raw, current["zones"], now) if needs_levels else {}
+    history = level_history(current["history_retention_days"], now) if needs_levels else {}
+    if history.get("error"):
+        errors = [*errors, "Recorded history unavailable"]
+    observations = history.get("observations", [])
+    if download:
+        return backup.build_backup(options, raw, chart, observations, errors)
+    result = {}
+    provider = chart.get("source", "Yahoo Finance")
+    if options["kind"] in ("raw", "both"):
+        result["raw"] = backup._raw_rows(raw, options, provider)
+    if needs_levels:
+        result["levels"] = backup._level_rows(chart, observations, options, provider)
+    return {"range": {"start": options["start"], "end": options["end"], "timezone": "America/New_York"},
+            "data": result, "issue_count": len(errors)}
+
+
+def schwab_login(action, body):
+    with LOCK:
+        if action == "schwab_begin":
+            client_id = body.get("client_id")
+            current = load("schwab.json", {})
+            client_secret = body.get("client_secret") or (current.get("client_secret") if client_id == current.get("client_id") else None)
+            redirect_uri = body.get("redirect_uri")
+            symbols = schwab.validate_configuration(client_id, client_secret, redirect_uri, body.get("symbols"))
+            pending = schwab.begin_auth(client_id, redirect_uri)
+            save("schwab-pending.json", {"pending": pending, "client_id": client_id,
+                 "client_secret": client_secret, "redirect_uri": redirect_uri, "symbols": symbols})
+            return {"authorization_url": pending["authorization_url"]}
+        current = settings()
+        if action == "schwab_complete":
+            config = load("schwab-pending.json", {})
+            if not config:
+                raise ValueError("Start Schwab sign-in first")
+            pending = config.pop("pending")
+            config["tokens"] = schwab.exchange_callback(
+                config["client_id"], config["client_secret"], config["redirect_uri"], pending, body.get("callback_url"))
+            config["generation"] = pending["state"]
+            save("schwab.json", config)
+            current["market_provider"] = "schwab"
+        else:
+            save("schwab.json", {})
+            current["market_provider"] = "yahoo"
+        save("schwab-pending.json", {})
+        save("settings.json", current)
+        _cache["at"] = 0
+        _market_cache["at"] = 0
+        return {"settings": public_settings()}
 
 
 def alert_text(snap, events, lang="zh"):
@@ -127,7 +316,7 @@ def alert_text(snap, events, lang="zh"):
     if snap.get("dxy"):
         d = snap["dxy"]
         lines.append(f"DXY {f(d['latest'], 3)} ({f(d['chg_pct'])}%, 3d {f(d['trend3_pct'])}%, 5d {f(d['trend5_pct'])}%)")
-    lines.append(f"{snap['confirmation']} · {snap['generated_at']} ET · Yahoo Finance")
+    lines.append(f"{snap['confirmation']} · {snap['generated_at']} ET · {quote_sources(snap)}")
     return "\n".join(lines)
 
 
@@ -184,7 +373,12 @@ def scan(reason="manual"):
         state["last_scan"] = {"at": snap["generated_at"], "reason": reason, "new_events": len(new)}
         to_send = (state["pending"] + new)[-50:]   # undelivered alerts are retried on the next scan
         save("state.json", state)
+        now = datetime.now(engine.ET)
+        observation = level_observation(snap, now)
+        history_saved = retain_level_history(settings()["history_retention_days"], now, observation)
     result = {"snapshot": snap, "new_events": new}
+    if not history_saved:
+        result["level_history_error"] = "unavailable"
     if to_send and snap.get("ok"):   # on a data outage keep alerts queued instead of sending "unavailable"
         cfg = settings()
         text = alert_text(snap, to_send, cfg.get("language", "zh"))
@@ -221,23 +415,16 @@ def scheduler():
 
 
 def auto_updater():
-    """Every 30 min: if a newer GitHub release exists and auto-update is on, install it and restart.
-    Never inside the first minutes of an hour (scheduled scans run then)."""
-    time.sleep(90)
+    """Apply one attempted scheduled update per Eastern calendar day."""
     while True:
         try:
-            now = datetime.now(engine.ET)
-            if settings().get("auto_update") and now.minute >= 8:
-                info = updater.check()
-                if info.get("available") and info.get("can_apply"):
-                    res = updater.apply()
-                    print(f"auto-update: {res}", flush=True)
-                    if res.get("updated"):
-                        updater.restart_soon(2)
-                        return
+            result = updater.run_scheduled(datetime.now(engine.ET), settings(), load, save)
+            if result and result.get("updated"):
+                updater.restart_soon(2)
+                return
         except Exception:
             traceback.print_exc()
-        time.sleep(1800)
+        time.sleep(30)
 
 
 # ------------------------------------------------------------------ http
@@ -249,7 +436,7 @@ class Handler(BaseHTTPRequestHandler):
         if "/api.php" not in (args[0] if args else ""):
             super().log_message(fmt, *args)
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, ensure_ascii=False).encode()
         self.send_response(code)
@@ -257,16 +444,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
-    def _authorized(self):
-        if self.headers.get("X-Requested-With") != "spx-monitor":
+    def _authorized(self, *, csrf=False, credential_only=False):
+        if csrf and self.headers.get("X-Requested-With") != "spx-monitor":
             return False, "missing X-Requested-With header"
-        if ADMIN_TOKEN:
-            if not hmac.compare_digest(self.headers.get("X-Admin-Token", "").encode(), ADMIN_TOKEN.encode()):
-                return False, "admin token required"
+        if ADMIN_TOKEN and hmac.compare_digest(self.headers.get("X-Admin-Token", "").encode(), ADMIN_TOKEN.encode()):
             return True, ""
+        current = settings()
+        if admin.has_admin_account(current):
+            credentials = admin.basic_credentials(self.headers.get("Authorization"))
+            if credentials and admin.account_matches(current, *credentials):
+                return True, ""
+        if ADMIN_TOKEN or admin.has_admin_account(current) or credential_only:
+            return False, "administrator sign-in required"
         if not LOCAL_ONLY:
             return False, "server is exposed on the network: set SPX_ADMIN_TOKEN to enable changes"
         # No token: only a genuine local browser may change things. Requests relayed by a reverse
@@ -281,21 +475,57 @@ class Handler(BaseHTTPRequestHandler):
             return False, "unexpected Host header: open the dashboard via http://127.0.0.1 or set SPX_ADMIN_TOKEN"
         return True, ""
 
+    def _auth_error(self, why, *, basic=False):
+        challenge = {"WWW-Authenticate": 'Basic realm="SPX Monitor", charset="UTF-8"'} if basic else None
+        return self._send(401, {"error": why}, headers=challenge)
+
     def do_GET(self):
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
             with open(os.path.join(HERE, "index.html"), "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
+        assets = {"/spx-chart.css": "text/css", "/spx-chart.js": "text/javascript",
+                  "/API-FAQ.md": "text/plain", "/AI-SETUP.md": "text/plain"}
+        if u.path in assets:
+            with open(os.path.join(HERE, u.path[1:]), "rb") as f:
+                return self._send(200, f.read(), assets[u.path] + "; charset=utf-8")
         if u.path != "/api.php":
             return self._send(404, {"error": "not found"})
-        action = parse_qs(u.query).get("action", ["status"])[0]
+        query = parse_qs(u.query, keep_blank_values=True)
+        action = query.get("action", ["status"])[0]
         try:
+            current = settings()
+            if current["api_access"] == "admin" and action in ("status", "events", "ai_log", "data"):
+                ok, why = self._authorized(credential_only=True)
+                if not ok:
+                    return self._auth_error(why, basic=action == "data")
+            if action == "settings" and (ADMIN_TOKEN or admin.has_admin_account(current)):
+                ok, why = self._authorized(credential_only=True)
+                if not ok:
+                    return self._auth_error(why)
+            if action in ("auth", "backup"):
+                ok, why = self._authorized()
+                if not ok:
+                    return self._auth_error(why)
+            if action == "auth":
+                return self._send(200, {"authorized": True})
+            if action in ("data", "backup"):
+                try:
+                    result = data_export(query, download=action == "backup")
+                except ValueError as exc:
+                    return self._send(400, {"error": str(exc)})
+                if action == "data":
+                    return self._send(200, result)
+                filename, mime, content = result
+                return self._send(200, content, mime, {"Content-Disposition": f'attachment; filename="{filename}"'})
             if action == "status":
                 snap = snapshot()
                 state = load("state.json", {})
                 return self._send(200, {"snapshot": snap, "last_scan": state.get("last_scan"),
-                                        "backend": "python", "version": updater.current_version(), "admin_required": bool(ADMIN_TOKEN) or not LOCAL_ONLY,
-                                        "pending_alerts": len(state.get("pending") or [])})
+                                        "backend": "python", "version": updater.current_version(),
+                                        "admin_required": bool(ADMIN_TOKEN) or admin.has_admin_account(current) or not LOCAL_ONLY,
+                                        "pending_alerts": len(state.get("pending") or []),
+                                        "level_history": level_history(settings()["history_retention_days"], datetime.now(engine.ET))})
             if action == "events":
                 return self._send(200, {"events": load("state.json", {}).get("events", [])[::-1]})
             if action == "settings":
@@ -305,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "health":
                 return self._send(200, {"ok": True, "version": updater.current_version()})
             if action == "version":
-                return self._send(200, updater.check(force=parse_qs(u.query).get("refresh") == ["1"]))
+                return self._send(200, updater.status(current["auto_check"], force=query.get("refresh") == ["1"]))
         except Exception as e:
             traceback.print_exc()
             return self._send(500, {"error": str(e)})
@@ -315,7 +545,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path != "/api.php":
             return self._send(404, {"error": "not found"})
-        ok, why = self._authorized()
+        ok, why = self._authorized(csrf=True)
         if not ok:
             return self._send(401, {"error": why})
         action = parse_qs(u.query).get("action", [""])[0]
@@ -329,10 +559,28 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except json.JSONDecodeError:
             return self._send(400, {"error": "bad json"})
+        if not isinstance(body, dict):
+            return self._send(400, {"error": "bad json"})
         try:
             if action == "settings":
                 with LOCK:
-                    cur = settings()
+                    previous = settings()
+                    try:
+                        cur = admin.admin_config(previous, body, bool(ADMIN_TOKEN))
+                        cur = updater.update_settings(cur, body)
+                    except ValueError as exc:
+                        return self._send(400, {"error": str(exc)})
+                    cur["zones"] = dict(previous["zones"])
+                    if "market_provider" in body:
+                        provider = body["market_provider"]
+                        if provider not in ("yahoo", "schwab") or (provider == "schwab" and not load("schwab.json", {}).get("tokens")):
+                            return self._send(400, {"error": "Connect Schwab before selecting it as the source."})
+                        cur["market_provider"] = provider
+                    if "history_retention_days" in body:
+                        days = body["history_retention_days"]
+                        if not valid_history_retention(days):
+                            return self._send(400, {"error": "history_retention_days must be an integer from 1 to 365"})
+                        cur["history_retention_days"] = days
                     old_target = (cur.get("provider"), cur.get("base_url"))
                     for k in ("provider", "model", "base_url", "language", "webhook_url"):
                         if k in body and isinstance(body[k], str) and body[k] != "(set)":
@@ -349,9 +597,8 @@ class Handler(BaseHTTPRequestHandler):
                     elif (cur["provider"], cur["base_url"]) != old_target:
                         # never send a stored key to a different provider/endpoint than it was entered for
                         cur["api_key"] = ""
-                    for flag in ("ai_on_alert", "auto_update"):
-                        if flag in body:
-                            cur[flag] = bool(body[flag])
+                    if "ai_on_alert" in body:
+                        cur["ai_on_alert"] = bool(body["ai_on_alert"])
                     if isinstance(body.get("zones"), dict):
                         for k, v in body["zones"].items():
                             if k in engine.DEFAULT_ZONES and k != "reference_date":
@@ -364,8 +611,19 @@ class Handler(BaseHTTPRequestHandler):
                             elif k == "reference_date" and isinstance(v, str):
                                 cur["zones"][k] = v[:10]
                     save("settings.json", cur)
+                    days = cur["history_retention_days"]
+                    if days != previous["history_retention_days"] and not retain_level_history(days, datetime.now(engine.ET)):
+                        save("settings.json", previous)
+                        return self._send(503, {"error": "Level history storage is unavailable. Settings were kept."})
                     _cache["at"] = 0
                 return self._send(200, {"settings": public_settings()})
+            if action in ("schwab_begin", "schwab_complete", "schwab_disconnect"):
+                try:
+                    return self._send(200, schwab_login(action, body))
+                except ValueError as exc:
+                    return self._send(400, {"error": str(exc)})
+                except schwab.SchwabError as exc:
+                    return self._send(502, {"error": str(exc)})
             if action == "scan":
                 return self._send(200, scan("manual"))
             if action == "ai":

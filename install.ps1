@@ -4,7 +4,10 @@
 #
 # Then open http://127.0.0.1:8787
 # Re-run the same command to update (the dashboard also updates itself from GitHub releases).
-# Env vars: SPX_DIR (install dir), SPX_PORT (default 8787), SPX_REF (branch, default main).
+# Env vars: SPX_DIR (install dir), SPX_PORT (default 8787), SPX_REF (branch, default main),
+# SPX_SETUP_STORAGE=1 (guided history storage setup), SPX_INSTALL_LANG=zh (Chinese storage wizard).
+param([switch]$SetupStorage)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -62,6 +65,12 @@ uv pip install -q -p $py -r webapp\requirements.txt
 if ($LASTEXITCODE -ne 0) { throw 'installing requirements failed (see the error above)' }
 
 $env:PYTHONUTF8 = '1'
+if ($SetupStorage -or $env:SPX_SETUP_STORAGE -eq '1') {
+  Say 'Configuring Level history storage'
+  & $py webapp\setup_storage.py
+  if ($LASTEXITCODE -ne 0) { throw 'Level history storage setup did not complete' }
+}
+
 Say "Starting SPX Bottom Monitor -> http://127.0.0.1:$Port   (Ctrl+C to stop)"
 Say "Next time just run:  cd `"$Dir`"; .venv\Scripts\python.exe webapp\server.py"
 & $py webapp\server.py --port $Port

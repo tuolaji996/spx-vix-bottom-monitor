@@ -5,16 +5,24 @@
 #
 # Then open http://127.0.0.1:8787
 # Re-run the same command to update. Env vars: SPX_DIR (install dir), SPX_PORT (default 8787),
-# SPX_REF (branch to install, default main).
+# SPX_REF (branch to install, default main), SPX_SETUP_STORAGE=1 (guided history storage setup).
+# SPX_INSTALL_LANG=zh displays the storage wizard in Chinese.
 set -euo pipefail
 
 REPO="https://github.com/tuolaji996/spx-vix-bottom-monitor"
 DIR="${SPX_DIR:-$HOME/spx-vix-bottom-monitor}"
 PORT="${SPX_PORT:-8787}"
 REF="${SPX_REF:-main}"
+SETUP_STORAGE="${SPX_SETUP_STORAGE:-0}"
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+if [ "${1:-}" = "--setup-storage" ]; then
+  SETUP_STORAGE=1
+  shift
+fi
+[ "$#" -eq 0 ] || die "usage: bash install.sh [--setup-storage]"
 
 # A working python3 >= 3.10? (On macOS without Xcode tools, /usr/bin/python3 and git are stubs that fail.)
 SYS_PY=""
@@ -51,7 +59,7 @@ else
 fi
 cd "$DIR"
 
-# Python env with the official Anthropic SDK (needed only for the Claude provider).
+# Python env with the optional Claude and MySQL dependencies.
 PY="${SYS_PY:-}"
 pip_install() {  # $1 = venv python
   if command -v uv >/dev/null; then uv pip install -q -p "$1" -r webapp/requirements.txt; else "$1" -m pip install -q -r webapp/requirements.txt; fi
@@ -69,12 +77,23 @@ if [ -x .venv/bin/python ]; then
   if pip_install .venv/bin/python; then
     PY=.venv/bin/python
   else
-    say "Installing the Anthropic SDK failed (see the error above) — Claude provider disabled; OpenAI / Gemini / Ollama still work."
+    say "Installing optional dependencies failed (see above). Claude and MySQL may be unavailable."
     PY=.venv/bin/python
   fi
 else
-  say "Could not create a virtualenv — Claude provider disabled (OpenAI / Gemini / Ollama still work)."
+  say "Could not create a virtualenv. Claude and MySQL may be unavailable."
   say "Fix: install 'uv' (https://docs.astral.sh/uv/) or 'python3-venv', then re-run this installer."
+fi
+
+if [ "$SETUP_STORAGE" = "1" ]; then
+  say "Configuring Level history storage"
+  if [ -t 0 ]; then
+    "$PY" webapp/setup_storage.py
+  elif ( : </dev/tty ) 2>/dev/null; then
+    "$PY" webapp/setup_storage.py </dev/tty
+  else
+    die "guided storage setup needs an interactive terminal"
+  fi
 fi
 
 say "Starting SPX Bottom Monitor → http://127.0.0.1:$PORT   (Ctrl+C to stop)"

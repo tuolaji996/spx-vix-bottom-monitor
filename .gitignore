@@ -1,5 +1,6 @@
 data/
 webapp/data/
+/webapp/config.php
 webapp/vendor/
 .venv/
 .claude/

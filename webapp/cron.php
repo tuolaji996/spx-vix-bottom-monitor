@@ -9,13 +9,29 @@ require __DIR__ . '/api.php';
 
 $now = spx_now();
 $force = in_array('--force', $argv, true);
+function spx_cron_update(DateTimeImmutable $now): void {
+    try {
+        $result = spx_run_scheduled_update($now, spx_settings());
+        if (!empty($result['updated'])) echo 'Updated to ' . $result['to'] . PHP_EOL;
+    } catch (Throwable $e) {
+        error_log('Scheduled update failed: ' . $e->getMessage());
+    }
+}
+
 $hour = (int)$now->format('G');
-if (!$force && !(spx_is_trading_day($now) && (int)$now->format('i') < 5 && $hour >= 10 && $hour <= 17)) exit(0);
+if (!$force && !(spx_is_trading_day($now) && (int)$now->format('i') < 5 && $hour >= 10 && $hour <= 17)) {
+    spx_cron_update($now);
+    exit(0);
+}
 
 $slot = $now->format('Y-m-d H');
 $last = spx_load('cron_slot.json', ['slot' => '']);
-if (!$force && ($last['slot'] ?? '') === $slot) exit(0);
+if (!$force && ($last['slot'] ?? '') === $slot) {
+    spx_cron_update($now);
+    exit(0);
+}
 
 $r = spx_scan($force ? 'manual-cli' : ($hour === 17 ? 'scheduled-close' : 'scheduled'));
 if (!empty($r['snapshot']['ok'])) spx_save('cron_slot.json', ['slot' => $slot]);   // data failure → retried next run
 echo ($r['snapshot']['level'] ?? 'n/a') . ' · new events: ' . count($r['new_events']) . PHP_EOL;
+if (!$force) spx_cron_update(spx_now());
