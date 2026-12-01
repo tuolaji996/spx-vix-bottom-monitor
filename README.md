@@ -24,10 +24,10 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 
 Open <http://127.0.0.1:8787>. The Windows installer provisions Python 3.12 with uv. On macOS or Linux, the installer uses an existing Python 3.10+ or provisions Python 3.12 with uv. Run the same install command again to update the installation.
 
-![English dashboard example with the current Level, strategy action, market data, and signal checklist](docs/screenshots/dashboard-en.png)
+![English dashboard showing the Level 3 rating, Continue waiting action, and selected SPX daily candle](docs/screenshots/dashboard-en.png)
 
 <details>
-<summary>AI analysis and update controls</summary>
+<summary>Example AI analysis and update controls</summary>
 
 ![English AI analysis panel](docs/screenshots/ai-analysis-en.png)
 
@@ -35,7 +35,7 @@ Open <http://127.0.0.1:8787>. The Windows installer provisions Python 3.12 with 
 
 </details>
 
-These screenshots show an earlier dashboard layout.
+The dashboard and observation-zone screenshots use the December 1, 2026 closing snapshot in v1.3.1. The AI panel shows sample analysis text.
 
 ### Read the chart
 
@@ -54,6 +54,8 @@ A Level marker without a suffix represents **Continue waiting**. For example, an
 - **Solid markers** indicate saved scans with an Eastern Time timestamp. **Dashed markers** indicate historical close replays calculated with the current rules and zones.
 - The chart shows up to **120 daily candles**. The collapsible history table supports **5, 10, or 15 rows** per page. Settings control recorded history retention from **1 to 365 calendar days**, with a default of **180**.
 - The original SPX zones came from the **November 9, 2026** reference levels. Review them in Settings after significant changes in market structure.
+
+![SPX observation zones showing the current price between zones, the invalidation line, and zones B, A, and D](docs/screenshots/observation-zones-en.png)
 
 ### Data, API, and alerts
 
@@ -117,10 +119,10 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 
 打开 <http://127.0.0.1:8787>。Windows 安装脚本使用 uv 配置 Python 3.12。macOS 和 Linux 会优先使用本机已有的 Python 3.10 或更新版本，否则通过 uv 配置 Python 3.12。再次运行同一条安装命令即可更新。
 
-![中文仪表盘示例，包含当前评级、策略动作、行情和信号清单](docs/screenshots/dashboard-zh.png)
+![中文仪表盘显示 Level 3 评级、继续等待的策略动作和选中的 SPX 日 K](docs/screenshots/dashboard-zh.png)
 
 <details>
-<summary>AI 分析和更新界面</summary>
+<summary>AI 分析示例和更新界面</summary>
 
 ![中文版 AI 分析面板](docs/screenshots/ai-analysis-zh.png)
 
@@ -128,7 +130,7 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 
 </details>
 
-截图展示的是较早的界面布局。
+仪表盘和观察区间截图来自 v1.3.1，采用 2026 年 12 月 1 日的收盘快照。AI 面板展示示例分析文字。
 
 ### 如何读图
 
@@ -147,6 +149,8 @@ irm https://raw.githubusercontent.com/tuolaji996/spx-vix-bottom-monitor/main/ins
 - **实线标记**代表实际保存的扫描，附有美东时间。**虚线标记**代表按当前规则和观察区间重算的历史收盘回放。
 - 图表最多显示 **120 根日 K**。历史表可以折叠，每页可选 **5、10 或 15 条**。实际扫描记录的保留期限可设为 **1 至 365 个日历日**，默认 **180 天**。
 - SPX 初始观察区间采用 **2026 年 11 月 9 日**的参考水平。市场结构明显变化后，请在设置中重新检查这些区间。
+
+![SPX 观察区间图，显示当前价格、失效线以及 B、A、D 区间](docs/screenshots/observation-zones-zh.png)
 
 ### 行情、API 与告警
 
