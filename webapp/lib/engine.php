@@ -84,13 +84,16 @@ function spx_fetch_series(string $symbol): array {
     foreach ($res['timestamp'] ?? [] as $i => $ts) {
         $c = $q['close'][$i] ?? null;
         if ($c === null) continue;
-        $lo = $q['low'][$i] ?? $c;
-        $bars[] = ['date' => (new DateTimeImmutable('@' . $ts))->setTimezone(spx_tz())->format('Y-m-d'),
-                   'close' => (float)$c, 'low' => (float)$lo];
+        $lo = $q['low'][$i] ?? null;
+        $bar = ['date' => (new DateTimeImmutable('@' . $ts))->setTimezone(spx_tz())->format('Y-m-d'),
+                'close' => (float)$c, 'low' => (float)($lo ?? $c), 'raw_low' => $lo === null ? null : (float)$lo,
+                'open' => isset($q['open'][$i]) ? (float)$q['open'][$i] : null,
+                'high' => isset($q['high'][$i]) ? (float)$q['high'][$i] : null, 'volume' => $q['volume'][$i] ?? null];
+        $bars[] = $bar;
     }
     $qt = $meta['regularMarketTime'] ?? null;
     return [
-        'symbol' => $symbol, 'bars' => $bars,
+        'symbol' => $symbol, 'source' => 'Yahoo Finance', 'bars' => $bars,
         'price' => isset($meta['regularMarketPrice']) ? (float)$meta['regularMarketPrice'] : null,
         'quote_time' => $qt ? (new DateTimeImmutable('@' . $qt))->setTimezone(spx_tz())->format('c') : null,
     ];
@@ -132,7 +135,7 @@ function spx_normalize(array $s, DateTimeImmutable $now): array {
     $done = $final ? $bars : array_slice($bars, 0, -1);
     $nd = count($done);
     $prev = $final ? ($nd >= 2 ? $done[$nd - 2]['close'] : null) : ($nd ? $done[$nd - 1]['close'] : null);
-    return ['symbol' => $s['symbol'], 'bars' => $bars, 'done' => $done, 'final' => $final,
+    return ['symbol' => $s['symbol'], 'source' => $s['source'] ?? 'Yahoo Finance', 'bars' => $bars, 'done' => $done, 'final' => $final,
         'latest' => $last['close'], 'prev_close' => $prev, 'chg_pct' => spx_pct($last['close'], $prev),
         'quote_time' => $qt, 'last_bar_date' => $last['date'],
         'status' => $final ? 'official_close' : 'intraday_unconfirmed', 'closes' => array_column($done, 'close')];
@@ -146,7 +149,8 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
     $missing = [];
     foreach ($ind as $k => $v) if (!$v || !$v['bars']) $missing[] = $k;
     $snap = ['generated_at' => $now->format('Y-m-d\TH:i:sP'), 'session' => spx_session($now), 'errors' => $errors,
-             'warnings' => [], 'missing' => $missing, 'zones' => $z, 'sources' => spx_sources()];
+             'warnings' => [], 'missing' => $missing, 'zones' => $z,
+             'sources' => array_filter(spx_sources(), fn($key) => ($data[$key]['source'] ?? '') !== 'Charles Schwab', ARRAY_FILTER_USE_KEY)];
     if (array_intersect(['spx', 'vix', 'vix3m'], $missing)) {
         return $snap + ['level' => null, 'action' => null, 'ok' => false,
             'summary' => '核心数据缺失，无法评级（不会猜测缺失数据）。 / Core data missing; no rating issued.'];
@@ -270,7 +274,7 @@ function spx_evaluate(array $data, array $errors, array $zones = [], ?DateTimeIm
     $pick = fn($i) => ['latest' => $i['latest'], 'prev_close' => $i['prev_close'], 'chg_pct' => $i['chg_pct']];
     $quotes = [];
     foreach ($ind as $k => $v) $quotes[$k] = ($v && $v['bars']) ? ['symbol' => $v['symbol'], 'quote_time' => $v['quote_time'],
-        'last_bar_date' => $v['last_bar_date'], 'status' => $v['status']] : null;
+        'last_bar_date' => $v['last_bar_date'], 'status' => $v['status'], 'source' => $v['source']] : null;
 
     return $snap + [
         'ok' => true, 'level' => $level, 'level_text' => SPX_LEVEL_TEXT[$level], 'action' => $action, 'action_text' => SPX_ACTION_TEXT[$action],
@@ -344,7 +348,98 @@ function spx_detect_events(?array $prev, array $cur): array {
     return $ev;
 }
 
+function spx_chart_quote_ready(array $series, DateTimeImmutable $cutoff, DateTimeImmutable $now): bool {
+    $time = $series['quote_time'] ?? null;
+    if (!is_string($time) || !preg_match('/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/D', $time)) return false;
+    try { $quote = (new DateTimeImmutable($time))->setTimezone(spx_tz()); }
+    catch (Exception) { return false; }
+    return $quote->format('Y-m-d') === $cutoff->format('Y-m-d') && $quote >= $cutoff && $quote <= $now;
+}
+
+function spx_chart_price($value): bool {
+    return (is_int($value) || is_float($value)) && is_finite($value);
+}
+
+function spx_chart_active_signals(array $rows): array {
+    $active = [];
+    foreach ($rows as $row) {
+        if ($row['on']) $active[] = ['key' => $row['key'], 'zh' => $row['zh'], 'en' => $row['en']];
+    }
+    return $active;
+}
+
+function spx_build_chart(array $data, array $zones, DateTimeImmutable $now): array {
+    $now = $now->setTimezone(spx_tz());
+    $today = $now->format('Y-m-d');
+    $maps = [];
+    foreach (SPX_SYMBOLS as $key => $_) {
+        $maps[$key] = [];
+        foreach ($data[$key]['bars'] ?? [] as $bar) {
+            $date = $bar['date'] ?? null;
+            if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)) continue;
+            $session = DateTimeImmutable::createFromFormat('!Y-m-d', $date, spx_tz());
+            if ($session && $session->format('Y-m-d') === $date && $date <= $today && spx_is_trading_day($session)) {
+                $maps[$key][$date] = $bar;
+            }
+        }
+        $maps[$key] = array_filter($maps[$key], fn($bar) =>
+            spx_chart_price($bar['close'] ?? null) && spx_chart_price($bar['low'] ?? null));
+        ksort($maps[$key]);
+    }
+
+    $equityClose = new DateTimeImmutable($today . ' ' . spx_close_hm($today), spx_tz());
+    $verification = $equityClose->modify('+15 minutes');
+    $todayFinal = spx_bar_is_final($today, $now) && spx_chart_quote_ready($data['spx'] ?? [], $equityClose, $now);
+    $required = ['vix', 'vix3m', 'vvix'];
+    $todaySignalReady = $todayFinal;
+    foreach ($required as $key) {
+        $todaySignalReady = $todaySignalReady && spx_chart_quote_ready($data[$key] ?? [], $verification, $now);
+    }
+
+    $candles = [];
+    foreach ($maps['spx'] as $date => $bar) {
+        if (array_key_exists('raw_low', $bar) && $bar['raw_low'] === null) continue;
+        $ohlc = [];
+        foreach (['open', 'high', 'low', 'close'] as $key) {
+            $value = $bar[$key] ?? null;
+            if (!spx_chart_price($value)) continue 2;
+            $ohlc[$key] = $value;
+        }
+        if ($ohlc['low'] > min($ohlc['open'], $ohlc['close']) || $ohlc['high'] < max($ohlc['open'], $ohlc['close'])) continue;
+        $candles[] = ['date' => $date] + $ohlc + ['is_final' => $date < $today || $todayFinal, 'signal' => null];
+    }
+
+    $sessions = array_slice($candles, -120);
+    $spxIndexes = array_flip(array_keys($maps['spx']));
+    foreach ($sessions as &$session) {
+        $date = $session['date'];
+        if ($spxIndexes[$date] < 20 || ($date === $today && !$todaySignalReady)) continue;
+        foreach ($required as $key) if (!isset($maps[$key][$date])) continue 2;
+
+        // Replay only the original daily bars visible through this session. Provider live
+        // metadata is deliberately absent so it cannot replace a historical close.
+        $replay = [];
+        foreach ($maps as $key => $bars) {
+            if (!isset($bars[$date])) continue;
+            $prefix = array_filter($bars, fn($barDate) => $barDate <= $date, ARRAY_FILTER_USE_KEY);
+            $replay[$key] = ['symbol' => SPX_SYMBOLS[$key], 'bars' => array_values($prefix)];
+        }
+        $closeCheck = new DateTimeImmutable($date . ' 17:00', spx_tz());
+        if ($date === $today && !spx_chart_quote_ready($data['dxy'] ?? [], $closeCheck, $now)) unset($replay['dxy']);
+        $snap = spx_evaluate($replay, [], $zones, min($now, $closeCheck));
+        if (!$snap['ok'] || $snap['term_structure']['r_date'] !== $date) continue;
+        $session['signal'] = ['level' => $snap['level'], 'action' => $snap['action'], 'zone' => $snap['spx']['zone'],
+            'r' => $snap['term_structure']['r'], 'positive' => spx_chart_active_signals($snap['signals']['positive']),
+            'negative' => spx_chart_active_signals($snap['signals']['negative'])];
+    }
+    unset($session);
+    return ['source' => $data['spx']['source'] ?? 'Yahoo Finance', 'basis' => 'daily_close_replay', 'sessions' => $sessions];
+}
+
 function spx_run(array $zones = []): array {
     [$data, $errors] = spx_fetch_all();
-    return spx_evaluate($data, $errors, $zones);
+    $now = spx_now();
+    $snap = spx_evaluate($data, $errors, $zones, $now);
+    $snap['chart'] = spx_build_chart($data, $zones, $now);
+    return $snap;
 }

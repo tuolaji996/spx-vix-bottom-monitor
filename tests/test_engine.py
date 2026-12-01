@@ -158,12 +158,76 @@ def level3_add_when_everything_confirms():
     return d, at("2026-11-20", "17:00")
 
 
+def add_spx_ohlc(data):
+    for bar in data["spx"]["bars"]:
+        bar["open"] = max(bar["low"], bar["close"] - 1)
+        bar["high"] = bar["close"] + 2
+
+
+@case
+def chart_replays_level3_on_the_matching_source_candle():
+    data, now = level3_add_when_everything_confirms()
+    add_spx_ohlc(data)
+    chart = engine.build_chart(data, None, now)
+    assert chart["basis"] == "daily_close_replay" and chart["source"] == "Yahoo Finance"
+    candle = chart["sessions"][-1]
+    assert (candle["date"], candle["open"], candle["high"], candle["low"], candle["close"]) == (
+        "2026-11-20", 7491.0, 7494.0, 7489.0, 7492.0,
+    ), candle
+    assert candle["is_final"] and (candle["signal"]["level"], candle["signal"]["action"]) == (3, "add"), candle
+    assert all(row["signal"] is None for row in chart["sessions"][:20])
+
+    for series_data in data.values():
+        future = {**series_data["bars"][-1], "date": "2026-11-23"}
+        series_data["bars"].append(future)
+        series_data["price"] = 10000.0
+    # Same-session quote metadata can confirm the close clock, but its price is not a daily bar.
+    assert engine.build_chart(data, None, now) == chart
+    return data, now
+
+
+@case
+def chart_early_close_requires_observed_quotes_in_the_same_session():
+    _, data = base_data(end="2026-11-27")
+    add_spx_ohlc(data)
+    for series_data in data.values():
+        series_data["quote_time"] = "2026-11-27T13:15:00-05:00"
+    now = at("2026-11-27", "13:16")
+
+    candle = engine.build_chart(data, None, at("2026-11-27", "13:14"))["sessions"][-1]
+    assert not candle["is_final"] and candle["signal"] is None, candle
+    candle = engine.build_chart(data, None, now)["sessions"][-1]
+    assert candle["is_final"] and candle["signal"] is not None, candle
+
+    data["vix"]["quote_time"] = "2026-11-27T11:00:00-05:00"
+    candle = engine.build_chart(data, None, now)["sessions"][-1]
+    assert candle["date"] == "2026-11-27" and candle["is_final"] and candle["signal"] is None, candle
+    return data, now
+
+
+@case
+def chart_keeps_real_candles_when_required_series_or_ohlc_are_missing():
+    days, data = base_data(end="2026-11-25")
+    add_spx_ohlc(data)
+    missing_vol, missing_ohlc = days[-2:]
+    data["vvix"]["bars"] = [bar for bar in data["vvix"]["bars"] if bar["date"] != missing_vol]
+    del data["spx"]["bars"][-1]["open"]
+    now = at("2026-11-25", "17:00")
+    chart = engine.build_chart(data, None, now)
+    by_date = {candle["date"]: candle for candle in chart["sessions"]}
+    assert by_date[missing_vol]["is_final"] and by_date[missing_vol]["signal"] is None
+    assert missing_ohlc not in by_date
+    return data, now
+
+
 def php_eval(data, now):
     php = shutil.which("php")
     if not php:
         return None
     code = ("<?php require $argv[1]; $in = json_decode(file_get_contents('php://stdin'), true);"
-            "$s = spx_evaluate($in['data'], [], [], new DateTimeImmutable($in['now']));"
+            "$now = new DateTimeImmutable($in['now']);"
+            "$s = spx_evaluate($in['data'], [], [], $now);"
+            "$s['chart'] = spx_build_chart($in['data'], [], $now);"
             "echo json_encode($s, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);")
     with tempfile.NamedTemporaryFile("w", suffix=".php", delete=False) as f:
         f.write(code)
@@ -201,6 +265,7 @@ def main():
         try:
             data, now = fn()
             py = engine.evaluate(data, [], None, now)
+            py["chart"] = engine.build_chart(data, None, now)
             ph = php_eval(data, now)
             d = [] if ph is None else diff(json.loads(json.dumps(py)), ph)
             if d:

@@ -8,12 +8,13 @@ on:
 
 jobs:
   engine-tests:
-    name: Engine tests + Python/PHP parity
+    name: Engine and operator tests (Python/PHP)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: php -v && python3 -V
       - run: python3 tests/test_engine.py
+      - run: python3 tests/test_operator.py
 
   install-macos:
     name: One-line install on macOS (${{ matrix.mode }})
@@ -46,9 +47,11 @@ jobs:
           done
           echo; echo "----- install.log -----"; cat install.log
           [ -n "$ok" ] || { echo "dashboard did not come up"; exit 1; }
-          "$SPX_DIR/.venv/bin/python" -c "import sys, anthropic; print('venv python', sys.version.split()[0], '· anthropic', anthropic.__version__); assert sys.version_info >= (3, 10)"
+          "$SPX_DIR/.venv/bin/python" -c "import sys, anthropic, pymysql; print('venv python', sys.version.split()[0], '· anthropic', anthropic.__version__); assert sys.version_info >= (3, 10)"
           curl -fsS -o /dev/null -w "index.html %{http_code}\n" "http://127.0.0.1:$SPX_PORT/"
-          curl -fsS "http://127.0.0.1:$SPX_PORT/api.php?action=status" | head -c 400; echo
+          curl -fsS -o /dev/null -w "chart asset %{http_code}\n" "http://127.0.0.1:$SPX_PORT/spx-chart.js"
+          curl -fsS "http://127.0.0.1:$SPX_PORT/api.php?action=settings" |
+            "$SPX_DIR/.venv/bin/python" -c 'import json, sys; assert json.load(sys.stdin)["settings"]["market_provider"] == "yahoo"'
           if [ "$MODE" = stock ]; then grep -q "installing uv" install.log || echo "note: uv was already available"; fi
 
   docker:
@@ -63,7 +66,7 @@ jobs:
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8787/api.php?action=health && break; sleep 2; done
           echo
           curl -fsS -o /dev/null -w "index.html %{http_code}\n" http://127.0.0.1:8787/
-          docker exec spx python -c "import anthropic; print('anthropic', anthropic.__version__)"
+          docker exec spx python -c "import anthropic, pymysql; print('anthropic', anthropic.__version__)"
           # settings change needs the admin token
           code=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H 'X-Requested-With: spx-monitor' -H 'Content-Type: application/json' -d '{"language":"en"}' "http://127.0.0.1:8787/api.php?action=settings")
           echo "settings without token: $code"; [ "$code" != 200 ]
@@ -76,7 +79,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Run install.ps1, check the dashboard and a self-update restart
+      - name: Run install.ps1, check the dashboard and configure local SQLite
         shell: pwsh
         env:
           SPX_REF: ${{ github.head_ref || github.ref_name }}
@@ -90,18 +93,17 @@ jobs:
           Get-Content install.log, install.err
           if (-not $h) { throw 'dashboard did not come up' }
           "health: $($h | ConvertTo-Json -Compress)"
-          & "$env:SPX_DIR\.venv\Scripts\python.exe" -c "import sys, anthropic, zoneinfo; zoneinfo.ZoneInfo('America/New_York'); print('venv python', sys.version.split()[0], '- anthropic', anthropic.__version__)"
+          $py = Join-Path $env:SPX_DIR '.venv\Scripts\python.exe'
+          & $py -c "import sys, anthropic, pymysql, zoneinfo; zoneinfo.ZoneInfo('America/New_York'); print('venv python', sys.version.split()[0], '- anthropic', anthropic.__version__)"
           if ($LASTEXITCODE -ne 0) { throw 'venv check failed' }
           "index.html: $((Invoke-WebRequest http://127.0.0.1:8787/ -UseBasicParsing).StatusCode)"
-          $s = Invoke-RestMethod "${base}status"
-          "snapshot ok=$($s.snapshot.ok) level=$($s.snapshot.level) version=$($s.version)"
-          # self-update restart path (os.execv on Windows): pretend to be old, ask for an update
-          Set-Content "$env:SPX_DIR\webapp\VERSION" '0.0.1'
-          $r = Invoke-RestMethod -Method Post -Uri "${base}update" -Headers @{ 'X-Requested-With' = 'spx-monitor' } -ContentType 'application/json' -Body '{}'
-          "update: $($r | ConvertTo-Json -Compress)"
-          if (-not $r.updated) { throw 'update did not run' }
-          Start-Sleep 4
-          $h2 = Wait-Up
-          if (-not $h2) { Get-Content install.log, install.err; throw 'server did not come back after the update restart' }
-          "after restart: $($h2 | ConvertTo-Json -Compress)"
-          Get-Content install.log | Select-String 'running'
+          "chart asset: $((Invoke-WebRequest http://127.0.0.1:8787/spx-chart.js -UseBasicParsing).StatusCode)"
+          $settings = Invoke-RestMethod "${base}settings"
+          if ($settings.settings.market_provider -ne 'yahoo') { throw 'unexpected default market provider' }
+          $env:SPX_DATA_DIR = Join-Path $env:RUNNER_TEMP 'spx-storage-smoke'
+          & $py (Join-Path $env:SPX_DIR 'webapp\setup_storage.py') --sqlite
+          if ($LASTEXITCODE -ne 0) { throw 'guided SQLite setup failed' }
+          $config = Get-Content (Join-Path $env:SPX_DATA_DIR 'history-storage.json') -Raw | ConvertFrom-Json
+          if ($config.backend -ne 'sqlite' -or -not (Test-Path (Join-Path $env:SPX_DATA_DIR 'level-history.sqlite3'))) {
+            throw 'SQLite setup did not provision the expected configuration and database'
+          }

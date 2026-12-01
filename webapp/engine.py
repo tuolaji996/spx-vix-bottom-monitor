@@ -10,6 +10,7 @@ keep the two in sync.
 from __future__ import annotations
 
 import json
+import math
 import urllib.request
 from datetime import datetime, date, time, timedelta
 from zoneinfo import ZoneInfo
@@ -105,16 +106,23 @@ def fetch_series(symbol: str, rng: str = "6mo") -> dict:
     res = payload["chart"]["result"][0]
     meta = res["meta"]
     q = res["indicators"]["quote"][0]
+    opened, highs, lows, closes, volumes = (q.get(key) or [] for key in ("open", "high", "low", "close", "volume"))
     bars = []
     for i, ts in enumerate(res.get("timestamp") or []):
-        c = q["close"][i]
+        c = closes[i] if i < len(closes) else None
         if c is None:
             continue
-        lo = q["low"][i] if q.get("low") and q["low"][i] is not None else c
-        bars.append({"date": datetime.fromtimestamp(ts, ET).date().isoformat(), "close": float(c), "low": float(lo)})
+        lo = lows[i] if i < len(lows) else None
+        bar = {"date": datetime.fromtimestamp(ts, ET).date().isoformat(), "close": float(c),
+               "low": float(c if lo is None else lo), "raw_low": None if lo is None else float(lo),
+               "open": float(opened[i]) if i < len(opened) and opened[i] is not None else None,
+               "high": float(highs[i]) if i < len(highs) and highs[i] is not None else None,
+               "volume": volumes[i] if i < len(volumes) else None}
+        bars.append(bar)
     qt = meta.get("regularMarketTime")
     return {
         "symbol": symbol,
+        "source": "Yahoo Finance",
         "bars": bars,
         "price": float(meta["regularMarketPrice"]) if meta.get("regularMarketPrice") is not None else None,
         "quote_time": datetime.fromtimestamp(qt, ET).isoformat() if qt else None,
@@ -172,7 +180,8 @@ def normalize(series: dict, now: datetime) -> dict:
     prev = (done[-2]["close"] if len(done) >= 2 else None) if final else (done[-1]["close"] if done else None)
     latest = bars[-1]["close"]
     return {
-        "symbol": series["symbol"], "bars": bars, "done": done, "final": final,
+        "symbol": series["symbol"], "source": series.get("source") or "Yahoo Finance",
+        "bars": bars, "done": done, "final": final,
         "latest": latest, "prev_close": prev, "chg_pct": pct(latest, prev),
         "quote_time": qt, "last_bar_date": bars[-1]["date"],
         "status": "official_close" if final else "intraday_unconfirmed",
@@ -197,7 +206,8 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
         "warnings": [],
         "missing": missing,
         "zones": z,
-        "sources": SOURCE_LINKS,
+        "sources": {key: url for key, url in SOURCE_LINKS.items()
+                    if (data.get(key) or {}).get("source") != "Charles Schwab"},
     }
     if {"spx", "vix", "vix3m"} & set(missing):
         snap.update(level=None, action=None, ok=False,
@@ -380,7 +390,7 @@ def evaluate(data: dict, errors: list, zones: dict | None = None, now: datetime 
         vvix=vv, dxy=dx,
         signals={"positive": positives, "negative": negatives},
         quotes={k: (None if not v or not v["bars"] else
-                    {"symbol": v["symbol"], "quote_time": v["quote_time"], "last_bar_date": v["last_bar_date"],
+                    {"symbol": v["symbol"], "source": v["source"], "quote_time": v["quote_time"], "last_bar_date": v["last_bar_date"],
                      "status": v["status"]})
                 for k, v in ind.items()},
     )
@@ -460,9 +470,97 @@ def detect_events(prev: dict | None, cur: dict) -> list[dict]:
     return ev
 
 
+# ---------------------------------------------------------------- chart
+
+CHART_REQUIRED = ("spx", "vix", "vix3m", "vvix")
+CHART_PRICE_FIELDS = ("open", "high", "low", "close")
+
+
+def _finite_price(value) -> bool:
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def _chart_bars(series: dict, today: date) -> dict[date, dict]:
+    by_date = {}
+    for bar in series.get("bars", []):
+        try:
+            day = date.fromisoformat(bar["date"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if day <= today and is_trading_day(day):
+            by_date[day] = bar
+    return {day: bar for day, bar in sorted(by_date.items())
+            if _finite_price(bar.get("close")) and _finite_price(bar.get("low"))}
+
+
+def _has_candle(bar: dict) -> bool:
+    return (bar.get("raw_low", bar.get("low")) is not None
+            and all(_finite_price(bar.get(field)) for field in CHART_PRICE_FIELDS)
+            and bar["low"] <= min(bar["open"], bar["close"])
+            and max(bar["open"], bar["close"]) <= bar["high"])
+
+
+def _chart_quote_confirmed(series: dict, first_valid_at: datetime, now: datetime) -> bool:
+    try:
+        quote_at = datetime.fromisoformat(series.get("quote_time") or "")
+    except (TypeError, ValueError):
+        return False
+    return quote_at.tzinfo is not None and first_valid_at <= quote_at <= now
+
+
+def build_chart(data: dict, zones: dict | None, now: datetime) -> dict:
+    """Return source candles with same-session closing signals replayed through each date."""
+    now = now.astimezone(ET)
+    today = now.date()
+    bars = {key: _chart_bars(data.get(key) or {}, today) for key in SYMBOLS}
+    spx_bars = bars["spx"]
+    candles = [(index, day, bar) for index, (day, bar) in enumerate(spx_bars.items()) if _has_candle(bar)]
+    equity_close = datetime.combine(today, close_time(today), ET)
+    volatility_close = equity_close + timedelta(minutes=15)
+    sessions = []
+    for index, day, bar in candles[-120:]:
+        is_final = day < today or (
+            bar_is_final(day, now) and _chart_quote_confirmed(data["spx"], equity_close, now)
+        )
+        row = {"date": day.isoformat(), **{field: bar[field] for field in CHART_PRICE_FIELDS},
+               "is_final": is_final, "signal": None}
+        sessions.append(row)
+        if not is_final or index < 20 or any(day not in bars[key] for key in CHART_REQUIRED):
+            continue
+        if day == today and any(not _chart_quote_confirmed(data[key], volatility_close, now)
+                                for key in CHART_REQUIRED[1:]):
+            continue
+        # Live prices can postdate the candle or overwrite the daily close in normalize().
+        replay_data = {
+            key: {"symbol": SYMBOLS[key], "bars": [item for item_day, item in series.items() if item_day <= day]}
+            for key, series in bars.items() if day in series
+        }
+        close_check = datetime.combine(day, time(17), ET)
+        evaluation_time = min(close_check, now)
+        if day == today and not _chart_quote_confirmed(data.get("dxy") or {}, close_check, now):
+            replay_data.pop("dxy", None)
+        snapshot = evaluate(replay_data, [], zones, evaluation_time)
+        if not snapshot["ok"] or snapshot["term_structure"]["r_date"] != row["date"]:
+            continue
+        row["signal"] = {
+            "level": snapshot["level"],
+            "action": snapshot["action"],
+            "zone": snapshot["spx"]["zone"],
+            "r": snapshot["term_structure"]["r"],
+            **{group: [{key: signal[key] for key in ("key", "zh", "en")}
+                       for signal in snapshot["signals"][group] if signal["on"]]
+               for group in ("positive", "negative")},
+        }
+    return {"source": (data.get("spx") or {}).get("source") or "Yahoo Finance",
+            "basis": "daily_close_replay", "sessions": sessions}
+
+
 def run(zones: dict | None = None) -> dict:
     data, errors = fetch_all()
-    return evaluate(data, errors, zones)
+    now = datetime.now(ET)
+    snapshot = evaluate(data, errors, zones, now)
+    snapshot["chart"] = build_chart(data, zones, now)
+    return snapshot
 
 
 if __name__ == "__main__":

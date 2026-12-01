@@ -1,0 +1,169 @@
+.spx-chart {
+  --spx-chart-up: var(--pos, #0f7b55);
+  --spx-chart-down: var(--neg, #c62828);
+  --spx-chart-grid: var(--line, #e3e6ec);
+  --spx-chart-selection: var(--accent, #2457c5);
+  color: var(--ink, #14171f);
+  min-width: 0;
+}
+
+.spx-chart [hidden] { display: none; }
+
+.spx-chart-settings { margin-block: 0 12px; }
+.spx-chart-settings summary {
+  color: var(--muted, #5d6675);
+  cursor: pointer;
+  font-size: 13px;
+  width: fit-content;
+}
+
+.spx-chart-options {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 0 4px;
+}
+.spx-chart-options label,
+.spx-chart-nav label { margin: 0; }
+.spx-chart-options select,
+.spx-chart-nav select {
+  display: block;
+  width: auto;
+  min-height: 36px;
+  font-size: 13px;
+}
+.spx-chart-options fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.spx-chart-options legend {
+  padding: 0;
+  color: var(--muted, #5d6675);
+  font-size: 13px;
+}
+.spx-chart-options fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 32px;
+  font-weight: 650;
+}
+
+.spx-chart-stale,
+.spx-chart-empty { margin: 8px 0; font-size: 13px; color: var(--muted, #5d6675); }
+.spx-chart-stale { color: var(--l2, #b26a00); }
+
+.spx-chart-plot {
+  min-height: 242px;
+  min-width: 0;
+  cursor: crosshair;
+}
+.spx-chart-plot:focus-visible { outline: 2px solid var(--spx-chart-selection); outline-offset: 3px; }
+.spx-chart-plot svg { display: block; width: 100%; height: auto; overflow: visible; }
+.spx-chart-grid path { stroke: var(--spx-chart-grid); fill: none; }
+.spx-chart-grid text {
+  fill: var(--muted, #5d6675);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.spx-chart-selection-band { fill: var(--spx-chart-selection); opacity: .16; }
+.spx-chart-selection-line { stroke: var(--spx-chart-selection); stroke-dasharray: 3 4; opacity: .7; }
+.spx-candle-up { color: var(--spx-chart-up); }
+.spx-candle-down { color: var(--spx-chart-down); }
+.spx-candle-up path,
+.spx-candle-down path { stroke: currentColor; }
+.spx-candle-up rect { fill: var(--panel, #fff); stroke: currentColor; }
+.spx-candle-down rect { fill: currentColor; stroke: currentColor; }
+.spx-candle-open { opacity: .65; }
+.spx-candle-open rect { stroke-dasharray: 2 1; }
+.spx-chart [data-candle-date].is-selected path,
+.spx-chart [data-candle-date].is-selected rect {
+  stroke: var(--ink, #14171f);
+  stroke-width: 1.65;
+}
+
+.spx-chart-level-1 { color: var(--l1, #c62828); }
+.spx-chart-level-2 { color: var(--l2, #b26a00); }
+.spx-chart-level-3 { color: var(--l3, #0f7b55); }
+.spx-chart-marker path { stroke: currentColor; opacity: .65; fill: none; }
+.spx-chart-marker circle { fill: currentColor; }
+.spx-chart-marker rect { fill: var(--panel, #fff); stroke: currentColor; }
+.spx-chart-marker text { fill: currentColor; font-size: 10px; font-weight: 700; }
+.spx-chart-replay rect,
+.spx-chart-replay path { stroke-dasharray: 2 1.5; }
+.spx-chart-marker.is-selected path { stroke-width: 1.6; opacity: 1; }
+.spx-chart-marker.is-selected rect {
+  fill: var(--soft, #f0f2f5);
+  fill: color-mix(in srgb, currentColor 16%, var(--panel, #fff));
+  stroke-width: 1.8;
+}
+.spx-chart-marker.is-selected circle {
+  stroke: var(--ink, #14171f);
+  stroke-width: 1;
+}
+
+.spx-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+  margin: 5px 0 11px;
+  font-size: 12px;
+  color: var(--muted, #5d6675);
+}
+.spx-chart-nav {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.spx-chart-nav button {
+  line-height: 1;
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 18px;
+}
+.spx-chart-nav button:disabled { cursor: default; }
+
+.spx-chart-detail {
+  background: var(--soft, #f0f2f5);
+  display: grid;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.spx-chart-assessment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 9px;
+}
+.spx-chart-assessment small { color: var(--muted, #5d6675); }
+.spx-chart-assessment time { color: var(--muted, #5d6675); font-variant-numeric: tabular-nums; }
+.spx-chart-ohlc {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 10px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.spx-chart-ohlc dt { font-size: 12px; color: var(--muted, #5d6675); }
+.spx-chart-ohlc dd { margin: 0; font-size: 14px; }
+.spx-chart-positive,
+.spx-chart-negative { font-size: 13px; }
+.spx-chart-positive strong { color: var(--spx-chart-up); }
+.spx-chart-negative strong { color: var(--spx-chart-down); }
+.spx-chart-detail ul { margin: 2px 0 0; padding-inline-start: 17px; }
+
+@media (max-width: 500px) {
+  .spx-chart-ohlc { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .spx-chart-nav button { min-width: 42px; min-height: 42px; }
+  .spx-chart-nav select { min-height: 42px; }
+}
