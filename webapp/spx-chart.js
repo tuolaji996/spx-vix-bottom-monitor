@@ -14,7 +14,13 @@
       levels: "显示等级", previous: "前一交易日", next: "后一交易日", day: "交易日（美东）",
       chart: "SPX 日 K 线图。用左右方向键逐日查看，Home 和 End 跳到范围首尾。",
       empty: "暂无可用的 SPX 日 K 数据。", stale: "更新失败，显示上一次加载的图表。",
-      sources: "实线标记为实际扫描，虚线标记为按目前规则和区间回放。+ 考虑少量加仓，! 暂停加仓。",
+      sources: "实线为实际扫描，虚线为按目前规则和区间回放。",
+      levelLegend: ["风险偏高", "筑底待确认", "分批建仓候选"],
+      actionLegend: "+ 考虑少量加仓 · 无符号 继续等待 · ! 暂停加仓",
+      addRule: "现行规则在评级为 L3 且 SPX 位于 A、B 或 D 区间时显示 +。",
+      action: "策略动作",
+      waitForConfirmation: "已出现部分筑底迹象，现行规则仍在等待进一步确认。",
+      waitForZone: "已达到 L3，目前价格仍在 A、B 或 D 加仓观察区间之外。",
       replay: "收盘回放 · 当前规则与区间", recorded: "实际扫描", et: "美东",
       intraday: "盘中 K 线 · 收盘待确认", noRating: "当日暂无评级",
       positive: "支持信号", negative: "风险信号", zone: "区间",
@@ -26,7 +32,13 @@
       levels: "Show levels", previous: "Previous session", next: "Next session", day: "Trading day (ET)",
       chart: "SPX daily candlestick chart. Use the left and right arrow keys to browse sessions, or Home and End to jump.",
       empty: "No SPX daily candles available.", stale: "Refresh failed. Showing the last loaded chart.",
-      sources: "Solid markers are recorded scans. Dashed markers are replays with current rules and zones. + Consider adding, ! Suspend accumulation.",
+      sources: "Solid markers are recorded scans. Dashed markers are replays with current rules and zones.",
+      levelLegend: ["Elevated risk", "Bottom formation pending confirmation", "Staged accumulation candidate"],
+      actionLegend: "+ Consider a small addition · No symbol Continue waiting · ! Suspend accumulation",
+      addRule: "Under the current rules, + appears at L3 when SPX is in zone A, B, or D.",
+      action: "Strategy action",
+      waitForConfirmation: "Some bottoming signals are present. The current rules still require further confirmation.",
+      waitForZone: "The rating is L3. The price is outside the A, B, and D accumulation zones.",
       replay: "Close replay · current rules and zones", recorded: "Recorded scan", et: "ET",
       intraday: "Intraday candle · close pending", noRating: "No rating for this session",
       positive: "Supporting signals", negative: "Risk signals", zone: "Zone",
@@ -79,6 +91,10 @@
     return action === "add" ? "+" : action === "suspend" ? "!" : "";
   }
 
+  function actionText(words, action) {
+    return ["add", "wait", "suspend"].includes(action) ? words[action] : "";
+  }
+
   function signalMark(row) {
     const signal = rating(row);
     if (!ratedLevel(signal)) return "";
@@ -111,10 +127,11 @@
       <p class="spx-chart-empty" hidden>${words.empty}</p>
       <div class="spx-chart-body">
         <div class="spx-chart-plot" tabindex="0" role="group" aria-label="${words.chart}"></div>
-        <p class="spx-chart-legend" aria-label="${words.markers}">
-          ${LEVELS.map(level => `<b class="spx-chart-level-${level}">L${level}</b>`).join("")}
-          <span>${words.sources}</span>
-        </p>
+        <div class="spx-chart-legend">
+          <p>${LEVELS.map((level, i) => `<span><b class="spx-chart-level-${level}">L${level}</b> ${words.levelLegend[i]}</span>`).join(" · ")}</p>
+          <p><strong>${words.actionLegend}</strong> ${words.addRule}</p>
+          <p>${words.sources}</p>
+        </div>
         <div class="spx-chart-nav">
           <label>${words.day} <select class="spx-chart-date"></select></label>
           <button type="button" class="spx-chart-prev" aria-label="${words.previous}">‹</button>
@@ -271,7 +288,7 @@
 
   const pixel = number => number.toFixed(2);
   function drawPlot() {
-    const {elements, visible, rows} = view;
+    const {elements, visible, rows, lang} = view;
     if (!visible.length) return;
     const width = elements.plot.clientWidth;
     if (width < 1) return;
@@ -343,7 +360,8 @@
       const classNames = ["spx-chart-marker", `spx-chart-level-${level}`,
         signal === row.recorded ? "spx-chart-recorded" : "spx-chart-replay",
         index === selected ? "is-selected" : ""].join(" ");
-      const marker = `<g class="${classNames}" data-chart-mark="${escapeHtml(row.date)}">`;
+      const description = [row.date, `L${level}`, actionText(STRINGS[lang], signal.action)].filter(Boolean).join(" · ");
+      const marker = `<g class="${classNames}" data-chart-mark="${escapeHtml(row.date)}"><title>${escapeHtml(description)}</title>`;
       const stem = `<path d="M${centerText} 35V${top}"/><circle cx="${centerText}" cy="36" r="${step < 4 ? 1.2 : 2}"/>`;
       if (lane === -1) return `${marker}${stem}</g>`;
       const labelY = 1 + lane * 17;
@@ -373,12 +391,17 @@
       [row.is_final ? words.close : words.latest, row.close],
     ].map(([key, value]) => `<div><dt>${key}</dt><dd>${price.format(value)}</dd></div>`).join("");
     let assessment = `<strong>${row.is_final ? words.noRating : words.intraday}</strong>`;
+    let actionNote = "";
     if (level) {
       const recorded = signal === row.recorded;
       const at = recorded && signal.at ? new Date(signal.at) : null;
       const time = at && Number.isFinite(at.getTime()) ? ` · ${eastTime.format(at)} ${words.et}` : "";
       const source = recorded ? words.recorded + time : words.replay;
-      const action = Object.hasOwn(words, signal.action) ? words[signal.action] : "";
+      const action = actionText(words, signal.action);
+      if (signal.action === "wait" && level === 2) actionNote = words.waitForConfirmation;
+      if (signal.action === "wait" && level === 3 && signal.zone && !["A", "B", "D"].includes(signal.zone)) {
+        actionNote = words.waitForZone;
+      }
       const zoneText = signal.zone ? ZONE_NAMES[lang][signal.zone] || `${words.zone} ${signal.zone}` : "";
       const stats = [
         Number.isFinite(signal.r) ? `R ${signal.r.toFixed(3)}` : "",
@@ -386,7 +409,8 @@
         !row.is_final ? words.intraday : "",
       ].filter(Boolean).join(" · ");
       assessment = `<strong class="spx-chart-level-${level}">Level ${level}</strong>
-        <span>${action}</span><small>${source}${stats ? ` · ${stats}` : ""}</small>`;
+        ${action ? `<span class="spx-chart-action">${words.action} <strong>${actionSymbol(signal.action)} ${action}</strong></span>` : ""}
+        <small>${source}${stats ? ` · ${stats}` : ""}</small>`;
     }
     const reasons = (items, label, className) => {
       if (!Array.isArray(items) || !items.length) return "";
@@ -396,6 +420,7 @@
     };
     const day = escapeHtml(row.date);
     elements.detail.innerHTML = `<div class="spx-chart-assessment"><time datetime="${day}">${day}</time>${assessment}</div>
+      ${actionNote ? `<p class="spx-chart-action-note">${actionNote}</p>` : ""}
       <dl class="spx-chart-ohlc">${details}</dl>
       ${reasons(signal?.positive, words.positive, "spx-chart-positive")}
       ${reasons(signal?.negative, words.negative, "spx-chart-negative")}`;
