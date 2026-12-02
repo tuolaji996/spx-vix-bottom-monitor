@@ -5,7 +5,7 @@ declare(strict_types=1);
 function spx_level_storage_config(): array {
     if (defined('SPX_LEVEL_HISTORY_DB')) {
         $config = SPX_LEVEL_HISTORY_DB;
-        if (!is_array($config) || !in_array($config['backend'] ?? null, ['sqlite', 'mysql'], true)) {
+        if (!is_array($config) || !in_array($config['backend'] ?? null, ['sqlite', 'mysql', 'json'], true)) {
             throw new RuntimeException('Invalid Level history storage configuration');
         }
         return $config;

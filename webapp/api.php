@@ -54,7 +54,8 @@ function spx_settings(): array {
     $s = array_merge(SPX_UPDATE_DEFAULTS, ['provider' => '', 'api_key' => '', 'model' => '', 'base_url' => '', 'language' => 'zh',
         'ai_on_alert' => false, 'webhook_url' => '', 'zones' => SPX_DEFAULT_ZONES, 'market_provider' => 'yahoo',
         'history_retention_days' => SPX_DEFAULT_HISTORY_RETENTION_DAYS,
-        'api_access' => 'open', 'admin_username' => '', 'admin_password_hash' => ''], spx_load('settings.json', []));
+        'api_access' => 'open', 'admin_username' => '', 'admin_password_hash' => ''],
+        defined('SPX_INITIAL_SETTINGS') ? SPX_INITIAL_SETTINGS : [], spx_load('settings.json', []));
     $s['zones'] = array_merge(SPX_DEFAULT_ZONES, $s['zones'] ?? []);
     if (!spx_valid_history_retention($s['history_retention_days'])) $s['history_retention_days'] = SPX_DEFAULT_HISTORY_RETENTION_DAYS;
     return $s;

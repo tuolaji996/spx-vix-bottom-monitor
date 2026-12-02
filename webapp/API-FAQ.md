@@ -37,9 +37,9 @@ A **recorded** Level comes from a saved scan and includes its observation time. 
 
 ## Control access
 
-In **Settings → Account / API**, choose **Open** for public reads or **Administrator only** to require credentials for data reads, including the dashboard. Settings changes and backup downloads require administrator access. A direct loopback browser can administer a local installation while no admin account or token is configured.
+In **Settings → Account & API**, choose **Open** for public reads or **Administrator only** to require credentials for data reads, including the dashboard. Settings changes and backup downloads require administrator access. A direct loopback browser can administer a local installation while no admin account or token is configured.
 
-For a public PHP host, set a strong, random `ADMIN_TOKEN` in your private `webapp/config.php` before opening Settings. Use HTTPS. You can then use the token to set up an administrator username and password in the dashboard. For Python or Docker, use `SPX_ADMIN_TOKEN` as the bootstrap token. Keep tokens and passwords out of URLs and chat.
+For public PHP hosting, open `install.php` over HTTPS to create your administrator account. For a manual PHP install, set a strong random `ADMIN_TOKEN` in the private `webapp/config.php` and use it to sign in and create the account. Public Python and Docker deployments use `SPX_ADMIN_TOKEN` for initial sign-in. Keep tokens and passwords out of URLs and chat.
 
 With an administrator account, omit the password from the command and let curl prompt for it.
 
@@ -78,8 +78,8 @@ For CSV or TAR.GZ, set `format=csv` or `format=tar.gz` and give the output file 
 
 ## Keep history and updates working
 
-- Set **history retention** to 1–365 calendar days. The default is 180. Recorded scans are stored in SQLite or MySQL. Retention cannot make the upstream provider return older candles.
-- Run the **storage wizard** on a Python install with `bash install.sh --setup-storage` or `.\install.ps1 -SetupStorage`. Set `SPX_INSTALL_LANG=zh` for Chinese prompts. Choose local SQLite or supply a TLS-enabled MySQL database and a user that can create and write the history table. The database itself must already exist. On PHP, see the SQLite and MySQL settings in [`config.example.php`](https://github.com/tuolaji996/spx-vix-bottom-monitor/blob/main/webapp/config.example.php).
+- Set **history retention** to 1–365 calendar days. The default is 180. Recorded scans use SQLite, MySQL, or PHP’s protected local JSON fallback. Retention cannot make the upstream provider return older candles.
+- Run the **storage wizard** on a Python install with `bash install.sh --setup-storage` or `.\install.ps1 -SetupStorage`. Set `SPX_INSTALL_LANG=zh` for Chinese prompts. Choose local SQLite or supply a TLS-enabled MySQL database and a user that can create and write the history table. The database itself must already exist. On PHP, choose local storage or MySQL in `install.php` during fresh setup. For manual configuration, see [`config.example.php`](https://github.com/tuolaji996/spx-vix-bottom-monitor/blob/main/webapp/config.example.php).
 - In **Settings → Updates**, check for a release manually or enable periodic checks. Supported installs can apply updates and schedule automatic updates at a time in `HH:MM` Eastern Time. On PHP hosting, use the release download and preserve `config.php` and data unless the host is configured to update a writable official Git checkout. Rebuild and redeploy Docker to update it. [Official releases](https://github.com/tuolaji996/spx-vix-bottom-monitor/releases)
 
 For step-by-step setup with a coding assistant, see [AI setup prompts](AI-SETUP.md).
@@ -109,7 +109,7 @@ curl -fsS 'http://127.0.0.1:8787/api.php?action=data&kind=levels&days=30'
 
 打开 **设置 → 账号与 API**。选**开放**可公开读取数据，选**仅管理员**则读取 API 和仪表盘都需要凭据。更改设置和下载备份需要管理员权限。未配置管理员账号或口令时，本机浏览器可通过回环地址直接管理本机安装。
 
-对外部署 PHP 时，先在私有的 `webapp/config.php` 里设置随机且足够长的 `ADMIN_TOKEN`，并用 HTTPS 访问。进入仪表盘后，可以用口令设置管理员账号与密码。Python 和 Docker 的初始口令为 `SPX_ADMIN_TOKEN`。不要把口令或密码放进 URL 或聊天。
+公网部署 PHP 时，通过 HTTPS 打开 `install.php` 创建管理员账号。手动安装 PHP 时，在私有的 `webapp/config.php` 中设置随机且足够长的 `ADMIN_TOKEN`，再用它登录并创建管理员账号。公网 Python 和 Docker 使用 `SPX_ADMIN_TOKEN` 初次登录。请勿将令牌或密码放进网址或聊天。
 
 使用管理员账号时，让 curl 在终端提示输入密码。
 
@@ -148,8 +148,8 @@ curl -fsS -u 'your-admin-name' -o spx-backup.zip \
 
 ### 留存与更新
 
-- **历史保留天数**可设 1–365 天，默认 180 天。SQLite 或 MySQL 保存实际扫描记录。增加天数不会让行情源返回更多历史。
-- Python 安装可运行 `bash install.sh --setup-storage` 或 `.\install.ps1 -SetupStorage`，选择本机 SQLite 或远程 MySQL。MySQL 数据库需要先创建，账号须能通过 TLS 连接、创建及读写历史表。PHP 的设置请参考 [`config.example.php`](https://github.com/tuolaji996/spx-vix-bottom-monitor/blob/main/webapp/config.example.php)。
+- **历史保留天数**可设 1–365 天，默认 180 天。实际扫描记录可存入 SQLite、MySQL 或 PHP 的受保护本地 JSON 文件。增加天数不会让行情源返回更多历史。
+- Python 安装可运行 `bash install.sh --setup-storage` 或 `.\install.ps1 -SetupStorage`，选择本机 SQLite 或远程 MySQL。MySQL 数据库需要先创建，账号须能通过 TLS 连接、创建及读写历史表。全新安装 PHP 时，在 `install.php` 选择本地存储或 MySQL。手动配置请参考 [`config.example.php`](https://github.com/tuolaji996/spx-vix-bottom-monitor/blob/main/webapp/config.example.php)。
 - 在 **设置 → 更新** 可以手动检查，也可以启用自动检查。支持自动升级的部署可按 `HH:MM` 美东时间安排升级。普通 PHP 主机请下载新版本并保留 `config.php` 和数据，配置了可写的官方 Git 工作区并明确启用自动更新的环境除外。Docker 需要重建并部署镜像。 [官方发布页](https://github.com/tuolaji996/spx-vix-bottom-monitor/releases)
 
 需要让编程助手协助设置时，可使用 [AI 配置提示词](AI-SETUP.md)。

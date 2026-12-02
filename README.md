@@ -81,13 +81,16 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 \
   -e SPX_ADMIN_TOKEN -v spx-data:/data spx-monitor
 ```
 
-**PHP 8.1+ hosting.** Upload the complete repository and point the document root at `webapp/`. Copy `webapp/config.example.php` to `webapp/config.php`, configure the admin token and storage, and add the job below. PHP uses PDO SQLite when available. It falls back to guarded local JSON if the driver is unavailable, and supports explicitly configured MySQL. On PHP, Claude requires `composer install` in `webapp/`.
+**PHP 8.1+ hosting.** Use the browser installer with your hosting panel’s File Manager.
 
-```cron
-*/5 * * * * php /path/to/webapp/cron.php
-```
+1. Download `spx-monitor-php.zip` from [GitHub Releases](https://github.com/tuolaji996/spx-vix-bottom-monitor/releases) and extract it into a site folder such as `public_html/spx-monitor/`.
+2. Open `https://your-domain.example/spx-monitor/install.php`. Download the verification file and upload it beside `install.php` to confirm that you manage the folder.
+3. Create your administrator account and choose local storage or TLS-enabled MySQL. Local storage uses SQLite when available outside the website root, with protected JSON as a fallback. For MySQL, create an empty database and grant the installation user access. The wizard verifies the connection and creates the history table.
+4. Open the dashboard. To schedule scans, copy the cron command shown by the wizard into your hosting panel.
 
-**Access and updates.** A direct local instance can administer settings without an account until you configure credentials. For public hosting, use HTTPS and set `SPX_ADMIN_TOKEN` for Python or Docker, or `ADMIN_TOKEN` in PHP. Settings let you choose an administrator username and password and make data reads open or administrator-only. Backups require admin access on public deployments.
+Build the ZIP from a checkout with `python3 scripts/build-php-package.py` if you need to prepare an upload. For a manual repository installation, point the site at `webapp/` and use `webapp/config.example.php` as a template for `config.php`. Claude is optional and requires `composer install` in the PHP application directory.
+
+**Access and updates.** A direct local instance can administer settings without an account until you configure credentials. For public hosting, use HTTPS and set `SPX_ADMIN_TOKEN` for Python or Docker, or use the PHP installer to create your administrator account and token. Settings let you choose an administrator username and password and make data reads open or administrator-only. Backups require admin access on public deployments.
 
 GitHub release checks are enabled by default. Automatic installation is opt-in, with a configurable time in ET. Supported native installations can update in one click. To enable PHP self-updates from a writable checkout of the official repository, set `define('SPX_PHP_GIT_UPDATES', true);` in `webapp/config.php`. Docker users rebuild the image. PHP users with an uploaded copy replace the application files and preserve their data and `config.php`.
 
@@ -176,13 +179,16 @@ docker run -d --name spx -p 127.0.0.1:8787:8787 \
   -e SPX_ADMIN_TOKEN -v spx-data:/data spx-monitor
 ```
 
-**PHP 8.1+ 主机。** 上传完整仓库，把网站根目录指向 `webapp/`。将 `webapp/config.example.php` 复制为 `webapp/config.php`，配置管理令牌和存储，再添加下方的定时任务。有 PDO SQLite 驱动时，PHP 使用 SQLite。缺少驱动时会使用受保护的本地 JSON 文件，也可显式配置 MySQL。PHP 使用 Claude 时，请在 `webapp/` 目录运行 `composer install`。
+**PHP 8.1+ 主机。** 在主机控制面板的文件管理器中使用网页安装向导。
 
-```cron
-*/5 * * * * php /path/to/webapp/cron.php
-```
+1. 从 [GitHub 发布页](https://github.com/tuolaji996/spx-vix-bottom-monitor/releases)下载 `spx-monitor-php.zip`，解压到网站目录，例如 `public_html/spx-monitor/`。
+2. 打开 `https://your-domain.example/spx-monitor/install.php`。下载验证文件，上传到 `install.php` 所在目录，以确认您有权限管理该目录。
+3. 创建管理员账号，并选择本地存储或支持 TLS 的 MySQL。如果 PHP 支持 SQLite，并且可以在网站根目录之外存储数据库，则使用 SQLite，否则使用受保护的本地 JSON 文件。如选用 MySQL，请先创建数据库并授权，向导会验证连接并创建历史记录表。
+4. 打开仪表盘。如需自动扫描，请把向导生成的命令复制到主机控制面板的「定时任务」中。
 
-**权限与更新。** 直接从本机访问时，未配置凭证也可以管理设置。对公网部署，请使用 HTTPS，并在 Python 或 Docker 中设置 `SPX_ADMIN_TOKEN`，或在 PHP 中设置 `ADMIN_TOKEN`。在设置里可以创建管理员账号和密码，并选择开放数据读取或仅允许管理员访问。公网部署的备份下载需要管理员权限。
+如需自行打包，可在仓库中运行 `python3 scripts/build-php-package.py`。手动部署完整仓库时，可将网站指向 `webapp/`，并参照 `webapp/config.example.php` 创建 `config.php`。Claude 为可选功能，需要在 PHP 应用目录运行 `composer install`。
+
+**权限与更新。** 直接从本机访问时，未配置凭证也可以管理设置。对公网部署，请使用 HTTPS，并在 Python 或 Docker 中设置 `SPX_ADMIN_TOKEN`，或使用 PHP 安装向导创建管理员账号和令牌。在设置里可以创建管理员账号和密码，并选择开放数据读取或仅允许管理员访问。公网部署的备份下载需要管理员权限。
 
 默认启用 GitHub 版本检查。可以自行启用自动安装并指定美东时间。支持自更新的本机安装可以一键升级。PHP 自更新需要可写的官方仓库检出目录，并在 `webapp/config.php` 中设置 `define('SPX_PHP_GIT_UPDATES', true);`。Docker 部署通过重新构建镜像更新。上传文件部署的 PHP 主机替换程序文件即可，保留数据和 `config.php`。
 
@@ -218,10 +224,10 @@ flowchart LR
 | Python runtime / Python 运行时 | [HTTP server and scheduler](webapp/server.py), [market rules and replay](webapp/engine.py) |
 | PHP runtime / PHP 运行时 | [HTTP API](webapp/api.php), [cron entry point](webapp/cron.php), [market rules and replay](webapp/lib/engine.php) |
 | Schwab / 券商行情 | [Python adapter](webapp/schwab.py), [PHP adapter](webapp/lib/schwab.php) |
-| History / 历史存储 | [Python storage](webapp/level_store.py), [PHP storage](webapp/lib/level_store.php), [setup wizard](webapp/setup_storage.py), [PHP configuration](webapp/config.example.php) |
+| History / 历史存储 | [Python storage](webapp/level_store.py), [PHP storage](webapp/lib/level_store.php), [Python setup wizard](webapp/setup_storage.py), [PHP configuration](webapp/config.example.php) |
 | Access control / 访问控制 | [Python admin settings](webapp/admin.py), [PHP admin settings](webapp/lib/admin.php) |
 | AI and exports / AI 与导出 | [Python AI](webapp/ai.py), [PHP AI](webapp/lib/ai.php), [Python export](webapp/backup.py), [PHP export](webapp/lib/backup.php) |
-| Install and update / 安装与更新 | [macOS and Linux](install.sh), [Windows](install.ps1), [Docker](Dockerfile), [Python updater](webapp/updater.py), [PHP updater](webapp/lib/update.php) |
+| Install and update / 安装与更新 | [macOS and Linux](install.sh), [Windows](install.ps1), [Docker](Dockerfile), [PHP browser installer](webapp/install.php), [PHP ZIP builder](scripts/build-php-package.py), [Python updater](webapp/updater.py), [PHP updater](webapp/lib/update.php) |
 | Documentation / 文档 | [Monitoring prompt](SPX-VIX-Bottom-Detection-Prompt.md), [API FAQ](webapp/API-FAQ.md), [AI-assisted setup](webapp/AI-SETUP.md) |
 | Verification / 验证 | [Engine parity](tests/test_engine.py), [operator checks](tests/test_operator.py), [GitHub Actions](.github/workflows/ci.yml) |
 

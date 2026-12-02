@@ -425,7 +425,7 @@ const T = {
       th:["指标","代码","报价时间 (ET)","最后 K 线","状态"],intraday:"盘中未确认",official:"收盘确认",lastres:"最近一次正式解除",ago:"个交易日前",days:"日",prov:"盘中已回落到 R ≤ 1（未经收盘确认）",
       lastscan:"上次扫描",copyright:"© 2026 TuoLaji（GitHub @tuolaji996）版权所有。SPX 底部检测与风险监控系统由 TuoLaji 原创设计与开发。",
       ver:"版本",checkupd:"检查更新",uptodate:"已是最新版本",newver:"有新版本 {v} 可用（当前 {c}）",updnow:"立即更新",notes:"更新内容",updating:"正在下载更新并重启…",updone:"已更新到 {v}，正在刷新页面…",updfail:"更新失败",
-      dockerupd:"Docker 部署：重新 build 镜像并重启容器即可更新。",phpupd:"PHP 部署：下载新版本后覆盖上传 webapp/ 目录（data 目录和 config.php 保留）。",autoupd:"自动安装新版本（只从官方 GitHub 仓库下载）",aiready:"已配置 AI，点「生成 AI 分析」开始。",upstream:"这是 AI 服务商（或中转站）自己返回的错误，不是本程序或 Key 格式的问题。请稍后重试、换个模型，或联系服务商。",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
+      dockerupd:"Docker 部署：重新 build 镜像并重启容器即可更新。",phpupd:"PHP 部署：下载对应的新版本安装包，替换应用文件，并保留 config.php 和数据。",autoupd:"自动安装新版本（只从官方 GitHub 仓库下载）",aiready:"已配置 AI，点「生成 AI 分析」开始。",upstream:"这是 AI 服务商（或中转站）自己返回的错误，不是本程序或 Key 格式的问题。请稍后重试、换个模型，或联系服务商。",thinking:"AI 分析中…（可能需要一两分钟）",unsynced:"VIX/VIX3M 报价不同步，R 取共同时段",pending:"待推送告警（webhook 失败，下次扫描重试）"},
   en:{refresh:"Refresh",scan:"Scan now",settings:"Settings",market:"Market data",zones:"SPX observation zones (conditional, not guaranteed support)",pos:"Bottom-supporting signals",neg:"Risk signals",closes60:"(last 60 closes)",ai:"AI analysis",runai:"Run AI analysis",events:"Event log (deduplicated)",verify:"Data verification",
       spxChartTitle:"SPX daily candles and Level signals",chartLoading:"Loading daily candles…",historyTitle:"Daily Level history",historyDate:"Session (ET)",historySource:"Source",historyRowsPerPage:"Rows per page",historyPrev:"Previous",historyNext:"Next",historyPage:"Page {page} of {total}",historyReplay:"Close replay",historyRecorded:"Recorded scan",historyEmpty:"No Level history available.",historyStale:"Refresh failed. Showing the last loaded records.",historyUnavailable:"Recorded scans are temporarily unavailable.",historyRetention:"Days to keep Level history",historyRetentionHint:"Counted in Eastern Time calendar days. Older scan records expire.",historyActions:{add:"Consider a small addition",wait:"Continue waiting",suspend:"Suspend accumulation"},
       historySelectDate:"Show candle for {date}",historySelectLevel:"Show Level {level} candle for {date}",
@@ -437,13 +437,13 @@ const T = {
       th:["Indicator","Symbol","Quote time (ET)","Last bar","Status"],intraday:"Intraday unconfirmed",official:"Official close",lastres:"Last official resolution",ago:"sessions ago",days:"d",prov:"Intraday back to R ≤ 1 (not confirmed by a close)",
       lastscan:"Last scan",copyright:"© 2026 TuoLaji (GitHub @tuolaji996). All rights reserved. SPX Bottom Detection & Risk Monitoring System is an original design and work by TuoLaji.",
       ver:"Version",checkupd:"Check for updates",uptodate:"You're on the latest version",newver:"Version {v} is available (you have {c})",updnow:"Update now",notes:"What's new",updating:"Downloading the update and restarting…",updone:"Updated to {v}, reloading…",updfail:"Update failed",
-      dockerupd:"Docker: rebuild the image and restart the container to update.",phpupd:"PHP hosting: download the new version and re-upload the webapp/ folder (keep data/ and config.php).",autoupd:"Install new versions automatically (only from the official GitHub repository)",aiready:"AI is configured. Click “Run AI analysis” to start.",upstream:"This error came from the AI provider (or relay) itself, not from this app or your key format. Retry later, try another model, or contact the provider.",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
+      dockerupd:"Docker: rebuild the image and restart the container to update.",phpupd:"PHP hosting: download the matching release package and replace the app files. Keep config.php and your data.",autoupd:"Install new versions automatically (only from the official GitHub repository)",aiready:"AI is configured. Click “Run AI analysis” to start.",upstream:"This error came from the AI provider (or relay) itself, not from this app or your key format. Retry later, try another model, or contact the provider.",thinking:"Running AI analysis… (can take a minute or two)",unsynced:"VIX/VIX3M not in sync; R uses session",pending:"Undelivered alerts (webhook failed; retrying next scan)"}
 };
 Object.assign(T.zh, {
   settingsMonitor:"监控", settingsAccount:"账号与 API", settingsSource:"数据源", settingsBackup:"备份", settingsUpdates:"更新",
   aiKeyChange:"更换 AI 提供商或 Base URL 时，需要重新填写 Key。", aiGuide:"AI 配置指南与提示词",
   signIn:"管理员登录", signOut:"退出登录", protectedData:"市场数据受保护", protectedHint:"请使用管理员账号登录查看。",
-  adminSetupHint:"本机访问可选设管理员。公网部署建议使用 HTTPS，并先在服务器配置管理员令牌。",
+  adminSetupHint:"本机访问可选设管理员。公网请使用 HTTPS。PHP 安装向导会创建账号，手动部署则先配置服务器管理令牌。",
   adminUser:"管理员用户名", newPassword:"新密码", password:"密码", passwordHint:"密码至少 12 个字符。留空会保留原密码。",
   removeAdmin:"移除管理员账号", accountPresent:"已配置管理员账号。", accountAbsent:"尚未配置管理员账号。",
   apiMode:"市场数据 API 访问", apiOpen:"公开", apiAdmin:"仅管理员", apiModeHint:"仅管理员模式同时保护仪表盘和市场数据 API。",
@@ -468,7 +468,7 @@ Object.assign(T.en, {
   settingsMonitor:"Monitoring", settingsAccount:"Account & API", settingsSource:"Data source", settingsBackup:"Backup", settingsUpdates:"Updates",
   aiKeyChange:"Enter a new key when changing the AI provider or Base URL.", aiGuide:"AI setup guide and prompt",
   signIn:"Administrator sign-in", signOut:"Sign out", protectedData:"Market data is protected", protectedHint:"Sign in as administrator to view this dashboard.",
-  adminSetupHint:"An administrator is optional on localhost. On a public server, use HTTPS and configure a server admin token for first-time setup.",
+  adminSetupHint:"An administrator is optional on localhost. On public hosting, use HTTPS. The PHP wizard creates the account. For manual installs, configure a server admin token first.",
   adminUser:"Administrator username", newPassword:"New password", password:"Password", passwordHint:"Use at least 12 characters. Leave blank to keep the current password.",
   removeAdmin:"Remove the administrator account", accountPresent:"An administrator account is configured.", accountAbsent:"No administrator account is configured.",
   apiMode:"Market data API access", apiOpen:"Open", apiAdmin:"Administrator only", apiModeHint:"Administrator-only access protects both the dashboard and the market data API.",

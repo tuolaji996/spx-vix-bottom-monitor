@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -14,11 +15,12 @@ import unittest
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from http.cookiejar import CookieJar
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 from zoneinfo import ZoneInfo
 
 
@@ -73,6 +75,15 @@ def operator_server(runtime, data, record):
             command = [sys.executable, "-c", script, str(fixture),
                        "server.py", "--host", "127.0.0.1", "--port", str(port), "--no-scheduler"]
             cwd = WEBAPP
+        elif data is None:
+            root = directory / "public_html"
+            cwd = root / "spx-monitor"
+            package = directory / "php.zip"
+            subprocess.check_output([sys.executable, WEBAPP.parent / "scripts/build-php-package.py", package])
+            with zipfile.ZipFile(package) as archive:
+                assert "config.php" not in archive.namelist()
+                archive.extractall(cwd)
+            command = [PHP, "-S", host, "-t", str(root)]
         else:
             cwd = directory / "webapp"
             shutil.copytree(WEBAPP, cwd, ignore=shutil.ignore_patterns("config.php", "data", "__pycache__", "vendor"))
@@ -83,7 +94,8 @@ def operator_server(runtime, data, record):
             ):
                 (storage / f"{name}.json.php").write_text("<?php exit; ?>\n" + json.dumps(payload), encoding="utf-8")
             command = [PHP, "-S", host, "-t", str(cwd)]
-        base = f"http://{host}/api.php"
+        prefix = "/spx-monitor" if data is None else ""
+        base = f"http://{host}{prefix}/api.php"
         with (directory / "server.log").open("w+") as log:
             process = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=log)
             try:
@@ -100,7 +112,7 @@ def operator_server(runtime, data, record):
                 if not healthy:
                     log.seek(0)
                     raise AssertionError(f"{runtime} server never became healthy:\n{log.read()}")
-                yield base
+                yield base, cwd
             finally:
                 process.terminate()
                 try:
@@ -121,7 +133,7 @@ class OperatorTests(unittest.TestCase):
         data = {"spx": {"symbol": "^GSPC", "source": "Yahoo Finance",
                         "bars": [{"date": day, "open": 101, "high": 105, "low": 99, "close": 102, "volume": 25}]}}
         for runtime in ("python", "php") if PHP else ("python",):
-            with self.subTest(runtime=runtime), operator_server(runtime, data, record) as base:
+            with self.subTest(runtime=runtime), operator_server(runtime, data, record) as (base, _):
                 status, _, raw = request(base, "data", kind="raw", days=2)
                 self.assertEqual(status, 200, raw)
                 self.assertEqual(json.loads(raw)["data"]["raw"][0]["close"], 102)
@@ -181,6 +193,67 @@ class OperatorTests(unittest.TestCase):
                 status, _, body = request(base, "data", kind="levels", days=2)
                 self.assertEqual(status, 200, body)
                 self.assertEqual(json.loads(body)["data"]["levels"], [])
+
+    @unittest.skipUnless(PHP, "PHP is required for the browser installer")
+    def test_php_installer_locks_and_keeps_config_private(self):
+        with operator_server("php", None, None) as (base, site):
+            installer = base.replace("api.php", "install.php")
+            browser = build_opener(HTTPCookieProcessor(CookieJar()))
+
+            def page(query="", fields=None, headers=None):
+                body = None if fields is None else urlencode(fields).encode()
+                try:
+                    response = browser.open(Request(installer + query, body, headers or {}), timeout=5)
+                except HTTPError as exc:
+                    response = exc
+                with response:
+                    return response.status, response.headers, response.read()
+
+            status, _, _ = page(headers={"X-Forwarded-For": "203.0.113.2", "X-Forwarded-Proto": "https"})
+            self.assertEqual(status, 403)
+            status, _, html = page("?lang=zh")
+            self.assertEqual(status, 200)
+            self.assertIn("验证网站目录权限".encode(), html)
+            csrf = re.search(rb'name="csrf" value="([a-f0-9]+)"', html)[1].decode()
+            form = {"csrf": csrf, "action": "install", "username": USERNAME, "password": PASSWORD}
+            config = site / "config.php"
+            self.assertEqual(page(fields=form)[0], 403)
+            self.assertFalse(config.exists())
+
+            status, headers, verification = page("?download=1")
+            self.assertEqual(status, 200)
+            name = re.fullmatch(r'attachment; filename="(spx-verify-[a-f0-9]+\.txt)"', headers["Content-Disposition"])[1]
+            proof = site / name
+            proof.write_bytes(verification)
+            self.assertEqual(page(fields={"action": "verify", "csrf": "wrong"})[0], 403)
+            self.assertIn("设置账号和存储".encode(), page(fields={"action": "verify", "csrf": csrf})[2])
+            proof.unlink()
+            self.assertEqual(page(fields=form)[0], 403)
+            self.assertFalse(config.exists())
+            proof.write_bytes(verification)
+            page(fields={"action": "verify", "csrf": csrf})
+            status, _, result = page(fields=form)
+            self.assertEqual(status, 200)
+            self.assertIn("安装完成".encode(), result)
+            self.assertIn(b"*/5 * * * *", result)
+            self.assertIn(b"cron.php", result)
+            self.assertNotIn(PASSWORD.encode(), result)
+            self.assertFalse(proof.exists())
+            self.assertEqual(request(base, "settings")[0], 401)
+            status, _, body = request(base, "settings", auth=BASIC)
+            self.assertEqual(status, 200)
+            settings = json.loads(body)["settings"]
+            self.assertEqual(settings["api_access"], "admin")
+            self.assertEqual(settings["language"], "zh")
+            self.assertNotIn("admin_password_hash", settings)
+
+            contents = config.read_bytes()
+            self.assertNotIn(PASSWORD.encode(), contents)
+            self.assertIn(b"already installed", page(fields={**form, "username": "replacement"})[2])
+            self.assertEqual(config.read_bytes(), contents)
+            response = browser.open(base.replace("api.php", "config.php"), timeout=5)
+            with response:
+                self.assertEqual(response.read(), b"")
 
     def test_scheduled_update_runs_once_per_eastern_day(self):
         settings = {"auto_check": False, "auto_update": True, "update_time": "03:30"}
